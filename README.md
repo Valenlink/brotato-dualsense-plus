@@ -1,0 +1,121 @@
+# DS5VibrationAndAudio
+
+[![ModLoader](https://img.shields.io/badge/ModLoader-6.2.0-blue)](https://github.com/GodotModding/mod-loader)
+[![Brotato](https://img.shields.io/badge/Brotato-1.1.15.4-green)](https://store.steampowered.com/app/1942280/Brotato/)
+[![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)]()
+
+为 Brotato 添加 PS5 DualSense 手柄的 **音效联动震动**、**自适应灯条**和 **手柄扬声器音效**支持。
+
+## 功能
+
+### 🎮 音效联动震动
+- **60+ 游戏音效**映射到 12 种震动模式
+- **武器分类**：近战（锐利冲击感）、远程（BURST_FIRE 连射感）、火焰（FLAME 轻柔感）
+- **多阶段序列**：降落伞着陆、游泳着陆等定制序列
+- **2D 空间震动**：根据声源相对玩家的距离和方向计算左右马达强度
+- **智能冷却**：5ms 冷却 + 动态破冷却机制，防止震动堆叠
+- **直接伤害震动**：所有伤害类型都有震动反馈，强度按伤害量缩放
+
+### 💡 自适应灯条
+- **HP 颜色渐变**：满血绿色 → 半血黄色 → 低血红色
+- **心跳脉冲**：HP ≤ 25% 启动，频率随血量变化（1Hz → 4Hz）
+- **呼吸灯**：待机时 0.5Hz 正弦波微变
+- **效果叠加**：受伤闪白、护盾闪黄、闪避闪蓝，带 alpha 衰减
+- **水熊虫检测**：持有水熊虫时灯条变紫色，丢失后恢复
+- **平滑过渡**：所有颜色 5x lerp，无瞬间跳变
+
+### 🔊 手柄扬声器音效
+- 通过 AudioEffectCapture 挂载到游戏 "Sound" 音频总线
+- Godot 引擎自动混音，48kHz 重采样输出到 DualSense 扬声器
+- 流式 waveOut 播放，低延迟
+
+## 安装
+
+### 通过 Steam Workshop（推荐）
+
+1. 安装 [Brotato ModLoader](https://github.com/GodotModding/mod-loader) (≥ 6.2.0)
+2. 在 [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3758164899) 订阅本 Mod
+3. 启动游戏，ModLoader 会自动加载
+
+### 手动安装
+
+1. 安装 [Brotato ModLoader](https://github.com/GodotModding/mod-loader) (≥ 6.2.0)
+2. 从 [GitHub Releases](https://github.com/wangerry/brotato-dualsense-plus/releases) 下载 `wangerry-DualSensePlus.zip`
+3. 将 zip 放入 Brotato 的 `mods` 目录
+4. 启动游戏
+
+> **注意：** 仅支持 Windows。需通过 USB 连接 PS5 DualSense 手柄（蓝牙不支持扬声器）。
+
+## 项目结构
+
+```
+├── mod_main.gd                    # 入口：安装脚本扩展
+├── manifest.json                  # Mod 元数据
+├── ds5_native.gdns/.gdnlib        # GDNative 绑定
+├── extensions/
+│   ├── player_ext.gd              # Player 扩展：HP、受伤、闪避、落地
+│   ├── sound_manager_ext.gd       # SoundManager 扩展：音效震动触发
+│   └── sound_manager_2d_ext.gd    # SoundManager2D 扩展：2D 空间震动
+├── scripts/
+│   └── ds5_vibration_manager.gd   # 核心：震动/灯条/扬声器管理
+└── gdnative/
+    ├── Makefile                   # 编译脚本
+    └── src/
+        └── ds5_native.c           # C 层：HID 灯条控制 + waveOut 音频
+```
+
+## 震动模式
+
+| 模式 | weak | strong | 时长 | 用途 |
+|------|------|--------|------|------|
+| MENU_TICK | 0.15 | 0.45 | 0.06s | UI 交互 |
+| SHORT_PULSE | 0.10 | 0.35 | 0.02s | 轻击 |
+| MEDIUM_IMPACT | 0.20 | 0.55 | 0.06s | 近战/中击 |
+| HEAVY_IMPACT | 0.30 | 0.80 | 0.12s | 暴击/重击 |
+| RAMP_UP | 0.20 | 0.65 | 0.20s | 升级/拾取 |
+| LOW_RUMBLE | 0.10 | 0.40 | 0.30s | 持续效果 |
+| EXPLOSION | 0.40 | 0.90 | 0.10s | 爆炸 |
+| RHYTHMIC | 0.20 | 0.55 | 0.05s | 波次结束 |
+| NOTIFICATION | 0.05 | 0.30 | 0.005s | 提示 |
+| BURST_FIRE | 0.15 | 0.25 | 0.015s | 枪械连射 |
+| FLAME | 0.05 | 0.10 | 0.08s | 燃烧效果 |
+
+## 开发
+
+### 编译 GDNative (仅 Windows)
+
+```bash
+cd gdnative
+make windows
+```
+
+### 打包部署
+
+```bash
+bash deploy.sh
+```
+
+### 本地开发（macOS）
+
+```bash
+cd gdnative
+make macos
+```
+
+## 技术要点
+
+- **采样率重采样**：Godot Mix Rate → 48kHz（DualSense 扬声器原生采样率）
+- **HID 灯条控制**：通过 hidapi 发送 63 字节 USB Output Report
+- **waveOut 流式播放**：16 个缓冲区直排播放，无 ring buffer
+- **AudioEffectCapture**：挂载到游戏 "Sound" 音频总线，引擎自动混音
+- **脚本扩展**：通过 ModLoader 的 `install_script_extension` 钩住游戏脚本
+
+## 许可证
+
+MIT
+
+## 致谢
+
+- [Brotato ModLoader](https://github.com/GodotModding/mod-loader)
+- [hidapi](https://github.com/libusb/hidapi)
+- [Godot Engine](https://godotengine.org/)

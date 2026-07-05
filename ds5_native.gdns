@@ -1,0 +1,8 @@
+[gd_resource type="NativeScript" load_steps=2 format=2]
+
+[ext_resource path="res://mods-unpacked/wangerry-DualSensePlus/ds5_native.gdnlib" type="GDNativeLibrary" id=1]
+
+[resource]
+resource_name = "DS5Native"
+class_name = "DS5Native"
+library = ExtResource( 1 )

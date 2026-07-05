@@ -1,0 +1,122 @@
+# DS5VibrationAndAudio
+
+[![ModLoader](https://img.shields.io/badge/ModLoader-6.2.0-blue)](https://github.com/GodotModding/mod-loader)
+[![Brotato](https://img.shields.io/badge/Brotato-1.1.15.4-green)](https://store.steampowered.com/app/1942280/Brotato/)
+[![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)]()
+
+Adds PS5 DualSense controller support to Brotato: **audio-reactive vibration**, **adaptive lightbar**, and **controller speaker audio**.
+
+## Features
+
+### 🎮 Audio-Reactive Vibration
+- **60+ game sound effects** mapped to 12 vibration patterns
+- **Weapon categorization**: Melee (sharp impact), Ranged (BURST_FIRE rapid-fire), Fire (FLAME gentle rumble)
+- **Multi-stage sequences**: Parachute landing, swim landing, and more
+- **2D spatial vibration**: Stereo motor intensity based on sound source distance and direction from player
+- **Smart cooldown**: 5ms cooldown with dynamic bypass for priority vibrations
+- **Direct damage vibration**: Every hit triggers vibration, intensity scales with damage amount
+
+### 💡 Adaptive Lightbar
+- **HP color gradient**: Green (full) → Yellow (half) → Red (low)
+- **Heartbeat pulse**: Activates at HP ≤ 25%, frequency scales with HP (1Hz → 4Hz)
+- **Breathing idle**: Subtle 0.5Hz sine wave modulation
+- **Effect overlays**: Damage flash (white), shield flash (yellow), dodge flash (blue) with alpha decay
+- **Tardigrade detection**: Purple lightbar while protected, reverts on loss
+- **Smooth transitions**: 5x lerp on all color changes, no instant snapping
+
+### 🔊 Controller Speaker Audio
+- Hooks into game's "Sound" audio bus via AudioEffectCapture
+- Godot engine handles all audio mixing natively
+- 48kHz resampled output to DualSense speaker
+- WaveOut streaming with low latency
+
+## Installation
+
+### Via Steam Workshop (Recommended)
+
+1. Install [Brotato ModLoader](https://github.com/GodotModding/mod-loader) (≥ 6.2.0)
+2. Subscribe on [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3758164899)
+3. Launch the game — ModLoader loads it automatically
+
+### Manual Installation
+
+1. Install [Brotato ModLoader](https://github.com/GodotModding/mod-loader) (≥ 6.2.0)
+2. Download `wangerry-DualSensePlus.zip` from [GitHub Releases](https://github.com/wangerry/brotato-dualsense-plus/releases)
+3. Place the zip in Brotato's `mods` directory
+4. Launch the game
+
+> **Note:** Windows only. PS5 DualSense controller must be connected via USB (Bluetooth does not support speaker audio).
+
+## Project Structure
+
+```
+├── mod_main.gd                    # Entry point: installs script extensions
+├── manifest.json                  # Mod metadata
+├── ds5_native.gdns/.gdnlib        # GDNative bindings
+├── extensions/
+│   ├── player_ext.gd              # Player extension: HP, damage, dodge, landing
+│   ├── sound_manager_ext.gd       # SoundManager extension: vibration trigger
+│   └── sound_manager_2d_ext.gd    # SoundManager2D extension: 2D spatial vibration
+├── scripts/
+│   └── ds5_vibration_manager.gd   # Core: vibration/lightbar/speaker management
+└── gdnative/
+    ├── Makefile                   # Build script
+    └── src/
+        └── ds5_native.c           # C layer: HID lightbar control + waveOut audio
+```
+
+## Vibration Patterns
+
+| Pattern | Weak | Strong | Duration | Use Case |
+|---------|------|--------|----------|----------|
+| MENU_TICK | 0.15 | 0.45 | 0.06s | UI interactions |
+| SHORT_PULSE | 0.10 | 0.35 | 0.02s | Light taps |
+| MEDIUM_IMPACT | 0.20 | 0.55 | 0.06s | Melee / medium hits |
+| HEAVY_IMPACT | 0.30 | 0.80 | 0.12s | Crits / heavy hits |
+| RAMP_UP | 0.20 | 0.65 | 0.20s | Level up / pickups |
+| LOW_RUMBLE | 0.10 | 0.40 | 0.30s | Sustained effects |
+| EXPLOSION | 0.40 | 0.90 | 0.10s | Explosions |
+| RHYTHMIC | 0.20 | 0.55 | 0.05s | Wave end |
+| NOTIFICATION | 0.05 | 0.30 | 0.005s | Minor alerts |
+| BURST_FIRE | 0.15 | 0.25 | 0.015s | Gun fire |
+| FLAME | 0.05 | 0.10 | 0.08s | Burn effects |
+
+## Development
+
+### Build GDNative (Windows only)
+
+```bash
+cd gdnative
+make windows
+```
+
+### Package & Deploy
+
+```bash
+bash deploy.sh
+```
+
+### Local Development (macOS)
+
+```bash
+cd gdnative
+make macos
+```
+
+## Technical Notes
+
+- **Sample rate resampling**: Godot Mix Rate → 48kHz (DualSense speaker native)
+- **HID lightbar control**: 63-byte USB Output Report via hidapi
+- **WaveOut streaming**: 16 direct buffers, no ring buffer architecture
+- **AudioEffectCapture**: Attached to game's "Sound" bus for engine-side mixing
+- **Script extensions**: Hook into game scripts via ModLoader's `install_script_extension`
+
+## License
+
+MIT
+
+## Acknowledgments
+
+- [Brotato ModLoader](https://github.com/GodotModding/mod-loader)
+- [hidapi](https://github.com/libusb/hidapi)
+- [Godot Engine](https://godotengine.org/)

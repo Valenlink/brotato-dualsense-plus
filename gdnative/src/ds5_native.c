@@ -1,0 +1,542 @@
+/*
+ * ds5_native.c — GDNative Plugin: DualSense Lightbar + Speaker
+ * ==============================================================
+ * Godot 3.x GDNative. Compile: make -f Makefile windows
+ *
+ * Lightbar (HID):
+ *   DS5Native.ds5_set_lightbar(device_id, r, g, b) -> bool
+ *   DS5Native.ds5_is_connected(device_id) -> bool
+ *
+ * Speaker (waveOut continuous streaming mixer):
+ *   DS5Native.ds5_mixer_open(device_id, sample_rate) -> bool
+ *   DS5Native.ds5_mixer_write(device_id, stereo_frames, volume) -> bool
+ *   DS5Native.ds5_mixer_flush(device_id) -> bool
+ *   DS5Native.ds5_mixer_close(device_id) -> bool
+ *
+ * Architecture: Godot's AudioEffectCapture delivers mixed stereo PCM
+ * (PoolVector2Array).  We convert to mono int16, buffer in a ring, and
+ * stream continuously to waveOut with double-buffered headers.  No
+ * per-sound reset/write — waveOut is opened ONCE, like a AAA audio sink.
+ */
+
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+
+/* Godot 3.x GDNative */
+#include <gdnative_api_struct.gen.h>
+
+/* hidapi */
+#include <hidapi.h>
+
+/* Windows audio */
+#ifdef _WIN32
+#include <windows.h>
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
+#endif
+
+/* ---- GDNative wrapper globals (all required by GDNATIVE_API_INIT) ---- */
+const godot_gdnative_core_api_struct              *_gdnative_wrapper_api_struct = NULL;
+const godot_gdnative_ext_nativescript_api_struct  *_gdnative_wrapper_nativescript_api_struct = NULL;
+const godot_gdnative_ext_pluginscript_api_struct  *_gdnative_wrapper_pluginscript_api_struct = NULL;
+const godot_gdnative_ext_android_api_struct       *_gdnative_wrapper_android_api_struct = NULL;
+const godot_gdnative_ext_arvr_api_struct          *_gdnative_wrapper_arvr_api_struct = NULL;
+const godot_gdnative_ext_videodecoder_api_struct  *_gdnative_wrapper_videodecoder_api_struct = NULL;
+const godot_gdnative_ext_net_api_struct           *_gdnative_wrapper_net_api_struct = NULL;
+
+#define CORE _gdnative_wrapper_api_struct
+#define NS   _gdnative_wrapper_nativescript_api_struct
+
+/* ---- DualSense USB ---- */
+#define DS_VID            0x054C
+#define DS_PID            0x0CE6
+#define DS_PID_EDGE       0x0DF2
+#define DS_LED_REPORT_SZ  63
+#define DS_LED_RID        0x02
+#define DS_MAX_DEV        4
+
+static hid_device *ds_h[DS_MAX_DEV]   = {NULL};
+static int         ds_id[DS_MAX_DEV]  = {-1,-1,-1,-1};
+static uint8_t     ds_led[DS_MAX_DEV][DS_LED_REPORT_SZ];
+static int         g_ok = 0;
+
+/* ---- helpers ---- */
+static void _led_init(int s) {
+	memset(ds_led[s], 0, DS_LED_REPORT_SZ);
+	ds_led[s][0] = DS_LED_RID;   /* report ID = 0x02 */
+	ds_led[s][1] = 0x01;         /* valid_flag0: enable motor */
+	ds_led[s][2] = 0x04;         /* valid_flag1: enable lightbar (bit 2) */
+	ds_led[s][45] = ds_led[s][46] = ds_led[s][47] = 128; /* white */
+}
+
+static void _led_send(int s) {
+	if (!ds_h[s]) return;
+	/* DualSense LED control uses Output Report, not Feature Report.
+	   hid_write sends Output Reports; hid_send_feature_report may succeed
+	   but the device ignores it for LED control. */
+	hid_write(ds_h[s], ds_led[s], DS_LED_REPORT_SZ);
+}
+
+static int _find_slot(int did) {
+	for (int i = 0; i < DS_MAX_DEV; i++)
+		if (ds_id[i] == did && ds_h[i]) return i;
+	return -1;
+}
+
+static int _open_ds(int did) {
+	int s = _find_slot(did);
+	if (s >= 0) return s;
+	if (!g_ok) return -1;
+
+	struct hid_device_info *devs, *cur;
+
+	devs = hid_enumerate(DS_VID, DS_PID);
+	int idx = 0;
+	for (cur = devs; cur; cur = cur->next, idx++) {
+		if (idx != did && did != 0) continue;
+		hid_device *h = hid_open_path(cur->path);
+		if (!h) continue;
+		for (int i = 0; i < DS_MAX_DEV; i++) {
+			if (!ds_h[i]) {
+				ds_h[i] = h; ds_id[i] = did;
+				_led_init(i); _led_send(i);
+				hid_free_enumeration(devs);
+				return i;
+			}
+		}
+		hid_close(h); break;
+	}
+	hid_free_enumeration(devs);
+
+	/* Edge */
+	devs = hid_enumerate(DS_VID, DS_PID_EDGE);
+	for (cur = devs; cur; cur = cur->next) {
+		hid_device *h = hid_open_path(cur->path);
+		if (!h) continue;
+		for (int i = 0; i < DS_MAX_DEV; i++) {
+			if (!ds_h[i]) {
+				ds_h[i] = h; ds_id[i] = did;
+				_led_init(i); _led_send(i);
+				hid_free_enumeration(devs);
+				return i;
+			}
+		}
+		hid_close(h); break;
+	}
+	hid_free_enumeration(devs);
+	return -1;
+}
+
+/* ================================================================
+ * Instance
+ * ================================================================ */
+typedef struct { int _unused; } ds5_obj;
+
+static godot_object *ds5_create(godot_object *p, void *d) {
+	(void)p; (void)d;
+	return (godot_object *)CORE->godot_alloc(sizeof(ds5_obj));
+}
+static void ds5_destroy(godot_object *p, void *d, void *ud) {
+	(void)d; (void)ud; CORE->godot_free(p);
+}
+
+/* ================================================================
+ * ds5_set_lightbar(device_id: int, r: float, g: float, b: float) -> bool
+ * ================================================================ */
+static godot_variant m_set_lb(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (n < 4) return r;
+
+	int did  = (int)CORE->godot_variant_as_int(a[0]);
+	double rv = CORE->godot_variant_as_real(a[1]);
+	double gv = CORE->godot_variant_as_real(a[2]);
+	double bv = CORE->godot_variant_as_real(a[3]);
+
+	int s = _open_ds(did);
+	if (s < 0) return r;
+
+	ds_led[s][45] = (uint8_t)(rv * 255.0);
+	ds_led[s][46] = (uint8_t)(gv * 255.0);
+	ds_led[s][47] = (uint8_t)(bv * 255.0);
+	_led_send(s);
+
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, true);
+	return r;
+}
+
+/* ================================================================
+ * Windows audio — waveOut streaming from Godot bus capture
+ * ================================================================
+ * Godot's AudioEffectCapture provides mixed stereo PCM at mix_rate.
+ * We resample to 48kHz (DS5 speaker rate), convert to mono int16,
+ * and send to waveOut.
+ * ================================================================ */
+#ifdef _WIN32
+#define SPK_NUM_BUFFERS      16
+#define SPK_MAX_SAMPLES      16384
+#define SPK_DEVICE_RATE      48000
+
+static HWAVEOUT  _spk_dev    = NULL;
+static int       _spk_open   = 0;
+static int       _spk_src_rate = 48000;  /* Godot's mix rate */
+static WAVEHDR   _spk_hdr[SPK_NUM_BUFFERS];
+static int16_t  *_spk_buf[SPK_NUM_BUFFERS];
+static int       _spk_busy[SPK_NUM_BUFFERS];
+
+/* Debug: dump PCM to WAV file */
+static FILE     *_spk_dump   = NULL;
+static uint32_t  _spk_dump_bytes = 0;
+
+static void _spk_dump_open(void) {
+	char path[512];
+	char *tmp = getenv("TEMP");
+	if (!tmp) tmp = ".";
+	snprintf(path, sizeof(path), "%s\\ds5_speaker_dump.wav", tmp);
+	_spk_dump = fopen(path, "wb");
+	if (_spk_dump) {
+		uint8_t hdr[44] = {0};
+		memcpy(hdr, "RIFF", 4);
+		memcpy(hdr + 8, "WAVE", 4);
+		memcpy(hdr + 12, "fmt ", 4);
+		hdr[16] = 16;
+		hdr[20] = 1;
+		hdr[22] = 1;
+		*(uint32_t*)(hdr + 24) = SPK_DEVICE_RATE;
+		*(uint32_t*)(hdr + 28) = SPK_DEVICE_RATE * 2;
+		hdr[32] = 2;
+		hdr[34] = 16;
+		memcpy(hdr + 36, "data", 4);
+		fwrite(hdr, 1, 44, _spk_dump);
+		_spk_dump_bytes = 0;
+	}
+}
+
+static void _spk_dump_write(const int16_t *samples, int count) {
+	if (!_spk_dump) return;
+	fwrite(samples, 2, count, _spk_dump);
+	_spk_dump_bytes += count * 2;
+}
+
+static void _spk_dump_close(void) {
+	if (!_spk_dump) return;
+	fseek(_spk_dump, 4, SEEK_SET);
+	uint32_t riff_size = 36 + _spk_dump_bytes;
+	fwrite(&riff_size, 4, 1, _spk_dump);
+	fseek(_spk_dump, 40, SEEK_SET);
+	fwrite(&_spk_dump_bytes, 4, 1, _spk_dump);
+	fclose(_spk_dump);
+	_spk_dump = NULL;
+}
+
+/* ---- internal: open waveOut for the DualSense speaker ---- */
+static int _spk_find_and_open(void) {
+	int ndev = waveOutGetNumDevs();
+	WAVEOUTCAPSA caps;
+	for (int i = 0; i < ndev; i++) {
+		if (waveOutGetDevCapsA(i, &caps, sizeof(caps)) != MMSYSERR_NOERROR) continue;
+		if (!strstr(caps.szPname, "DualSense") &&
+		    !strstr(caps.szPname, "Wireless Controller") &&
+		    !strstr(caps.szPname, "PS5")) continue;
+
+		WAVEFORMATEX fmt;
+		memset(&fmt, 0, sizeof(fmt));
+		fmt.wFormatTag      = WAVE_FORMAT_PCM;
+		fmt.nChannels       = 1;
+		fmt.nSamplesPerSec  = SPK_DEVICE_RATE;
+		fmt.nAvgBytesPerSec = SPK_DEVICE_RATE * 2;
+		fmt.nBlockAlign     = 2;
+		fmt.wBitsPerSample  = 16;
+		fmt.cbSize          = 0;
+
+		if (waveOutOpen(&_spk_dev, i, &fmt, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR)
+			return 1;
+	}
+	return 0;
+}
+
+/* ---- internal: init speaker (called once) ---- */
+static int _spk_init(int src_rate) {
+	if (_spk_open) return 1;
+
+	_spk_src_rate = src_rate;
+
+	if (!_spk_find_and_open()) return 0;
+
+	for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
+		_spk_buf[i] = (int16_t *)calloc(SPK_MAX_SAMPLES, sizeof(int16_t));
+		_spk_busy[i] = 0;
+	}
+
+	_spk_dump_open();
+	_spk_open = 1;
+	return 1;
+}
+
+/* ---- internal: recycle finished buffers ---- */
+static void _spk_recycle(void) {
+	for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
+		if (_spk_busy[i] && (_spk_hdr[i].dwFlags & WHDR_DONE)) {
+			waveOutUnprepareHeader(_spk_dev, &_spk_hdr[i], sizeof(WAVEHDR));
+			_spk_busy[i] = 0;
+		}
+	}
+}
+
+/* ---- internal: write stereo float PCM to waveOut with resampling ----
+ * Converts stereo float32 to mono int16, resamples from src_rate to
+ * SPK_DEVICE_RATE, and sends to waveOut. */
+static int _spk_write(const float *stereo, int frames, float vol) {
+	if (!_spk_open || frames < 1) return 0;
+
+	_spk_recycle();
+
+	int h = -1;
+	for (int i = 0; i < SPK_NUM_BUFFERS; i++) { if (!_spk_busy[i]) { h = i; break; } }
+	if (h < 0) return 0;
+
+	/* Resample from src_rate to SPK_DEVICE_RATE */
+	double ratio = (double)SPK_DEVICE_RATE / (double)_spk_src_rate;
+	int dst_frames = (int)(frames * ratio) + 1;
+	if (dst_frames > SPK_MAX_SAMPLES) dst_frames = SPK_MAX_SAMPLES;
+
+	for (int j = 0; j < dst_frames; j++) {
+		double src_pos = j / ratio;
+		int idx = (int)src_pos;
+		double frac = src_pos - (double)idx;
+
+		/* Linear interpolation between two source samples */
+		float mono_a = 0.0f, mono_b = 0.0f;
+		if (idx < frames) {
+			mono_a = (stereo[idx * 2] + stereo[idx * 2 + 1]) * 0.5f * vol;
+		}
+		if (idx + 1 < frames) {
+			mono_b = (stereo[(idx + 1) * 2] + stereo[(idx + 1) * 2 + 1]) * 0.5f * vol;
+		} else {
+			mono_b = mono_a;
+		}
+
+		float mono = mono_a + (mono_b - mono_a) * (float)frac;
+		if (mono > 1.0f) mono = 1.0f;
+		else if (mono < -1.0f) mono = -1.0f;
+		_spk_buf[h][j] = (int16_t)(mono * 32767.0f);
+	}
+
+	_spk_dump_write(_spk_buf[h], dst_frames);
+
+	memset(&_spk_hdr[h], 0, sizeof(WAVEHDR));
+	_spk_hdr[h].lpData = (LPSTR)_spk_buf[h];
+	_spk_hdr[h].dwBufferLength = dst_frames * 2;
+	waveOutPrepareHeader(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR));
+	waveOutWrite(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR));
+	_spk_busy[h] = 1;
+	return 1;
+}
+
+/* ---- internal: pump — just recycle finished buffers ---- */
+static void _spk_pump(void) {
+	if (_spk_open) _spk_recycle();
+}
+
+/* ---- GDNative: ds5_mixer_open(device_id, sample_rate) -> bool ---- */
+static godot_variant m_mx_open(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (n < 2) return r;
+	int src_rate = (int)CORE->godot_variant_as_int(a[1]);
+	if (src_rate < 8000 || src_rate > 96000) src_rate = 48000;
+	int ok = _spk_init(src_rate);
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, ok ? true : false);
+	return r;
+}
+
+/* ---- GDNative: ds5_mixer_write(device_id, stereo_frames, volume) -> bool ----
+ * stereo_frames: PoolVector2Array from AudioEffectCapture.get_buffer()
+ *                Each Vector2 = (left, right) in range [-1, 1].
+ * volume: 0.0–1.0 scalar. */
+static godot_variant m_mx_write(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (n < 3 || !_spk_open) return r;
+
+	godot_pool_vector2_array pva = CORE->godot_variant_as_pool_vector2_array(a[1]);
+	int frames = CORE->godot_pool_vector2_array_size(&pva);
+	if (frames < 1) return r;
+
+	godot_pool_vector2_array_read_access *ra =
+		CORE->godot_pool_vector2_array_read(&pva);
+	const godot_vector2 *ptr = CORE->godot_pool_vector2_array_read_access_ptr(ra);
+	const float *samples = (const float *)ptr;
+	float vol = (float)CORE->godot_variant_as_real(a[2]);
+
+	int ok = _spk_write(samples, frames, vol);
+
+	CORE->godot_pool_vector2_array_read_access_destroy(ra);
+
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, ok ? true : false);
+	return r;
+}
+
+/* ---- GDNative: ds5_mixer_submit — unused stub ---- */
+static godot_variant m_mx_submit(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false); return r;
+}
+
+/* ---- GDNative: ds5_mixer_flush(device_id, delta_sec) -> bool ---- */
+static godot_variant m_mx_flush(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	_spk_pump();
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, _spk_open ? true : false);
+	return r;
+}
+
+/* ---- GDNative: ds5_mixer_close(device_id) -> bool ---- */
+static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (!_spk_open) return r;
+
+	waveOutReset(_spk_dev);
+	for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
+		if (_spk_busy[i]) {
+			waveOutUnprepareHeader(_spk_dev, &_spk_hdr[i], sizeof(WAVEHDR));
+			_spk_busy[i] = 0;
+		}
+		free(_spk_buf[i]); _spk_buf[i] = NULL;
+	}
+	waveOutClose(_spk_dev); _spk_dev = NULL;
+	_spk_open = 0;
+
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, true);
+	return r;
+}
+
+#else
+/* ---- Stubs for non-Windows ---- */
+static godot_variant m_mx_open(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false); return r;
+}
+static godot_variant m_mx_write(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false); return r;
+}
+static godot_variant m_mx_submit(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false); return r;
+}
+static godot_variant m_mx_flush(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false); return r;
+}
+static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false); return r;
+}
+#endif
+
+/* ================================================================
+ * ds5_is_connected(device_id) -> bool
+ * ================================================================ */
+static godot_variant m_is_conn(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (n < 1) return r;
+
+	if (_open_ds((int)CORE->godot_variant_as_int(a[0])) >= 0) {
+		CORE->godot_variant_destroy(&r);
+		CORE->godot_variant_new_bool(&r, true);
+	}
+	return r;
+}
+
+/* ================================================================
+ * GDNative Lifecycle
+ * ================================================================ */
+void GDN_EXPORT godot_gdnative_init(godot_gdnative_init_options *opts) {
+	GDNATIVE_API_INIT(opts);
+	memset(ds_h, 0, sizeof(ds_h));
+	for (int i = 0; i < DS_MAX_DEV; i++) ds_id[i] = -1;
+	g_ok = (hid_init() == 0);
+}
+
+void GDN_EXPORT godot_gdnative_terminate(godot_gdnative_terminate_options *opts) {
+	(void)opts;
+
+#ifdef _WIN32
+	_spk_dump_close();
+
+	if (_spk_open) {
+		waveOutReset(_spk_dev);
+		for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
+			if (_spk_busy[i]) {
+				waveOutUnprepareHeader(_spk_dev, &_spk_hdr[i], sizeof(WAVEHDR));
+				_spk_busy[i] = 0;
+			}
+			free(_spk_buf[i]); _spk_buf[i] = NULL;
+		}
+		waveOutClose(_spk_dev); _spk_dev = NULL;
+		_spk_open = 0;
+	}
+#endif
+
+	for (int i = 0; i < DS_MAX_DEV; i++)
+		if (ds_h[i]) { hid_close(ds_h[i]); ds_h[i] = NULL; }
+	if (g_ok) { hid_exit(); g_ok = 0; }
+}
+
+void GDN_EXPORT godot_nativescript_init(void *handle) {
+	godot_instance_create_func  cr  = { ds5_create, NULL, NULL };
+	godot_instance_destroy_func de  = { ds5_destroy, NULL, NULL };
+	godot_instance_method       m   = { NULL, NULL, NULL };
+	godot_method_attributes     attr = { GODOT_METHOD_RPC_MODE_DISABLED };
+
+	NS->godot_nativescript_register_class(handle, "DS5Native", "Reference", cr, de);
+
+	m.method = m_set_lb;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_set_lightbar", attr, m);
+	m.method = m_mx_open;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_open", attr, m);
+	m.method = m_mx_write;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_write", attr, m);
+	m.method = m_mx_submit;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_submit", attr, m);
+	m.method = m_mx_flush;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_flush", attr, m);
+	m.method = m_mx_close;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_close", attr, m);
+	m.method = m_is_conn;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_is_connected", attr, m);
+}

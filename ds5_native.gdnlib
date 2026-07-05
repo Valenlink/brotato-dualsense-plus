@@ -1,0 +1,7 @@
+[gd_resource type="GDNativeLibrary" load_steps=2 format=2]
+
+[entry]
+Windows.64="res://mods-unpacked/wangerry-DualSensePlus/gdnative/build/libds5_native.dll"
+
+[dependencies]
+Windows.64=[  ]

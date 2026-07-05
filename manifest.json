@@ -1,0 +1,30 @@
+{
+  "name": "DualSensePlus",
+  "namespace": "wangerry",
+  "version_number": "1.0.0",
+  "description": "PS5 DualSense震动、自适应灯条和手柄扬声器音效支持",
+  "website_url": "https://github.com/wangerry/brotato-dualsense-plus",
+  "dependencies": [],
+  "extra": {
+    "godot": {
+      "authors": [
+        "wangerry"
+      ],
+      "tags": [
+        "Audio",
+        "Controller"
+      ],
+      "description_rich": "为PS5 DualSense手柄添加音效联动震动、自适应灯条和手柄扬声器音效。12种震动模式覆盖60+游戏音效，支持近战/远程/火焰分类震动。灯条支持HP颜色渐变、心跳脉冲、呼吸灯、效果叠加和水熊虫检测。",
+      "optional_dependencies": [],
+      "load_before": [],
+      "incompatibilities": [],
+      "compatible_game_version": [
+        "1.1.15.4"
+      ],
+      "compatible_mod_loader_version": [
+        "6.2.0"
+      ],
+      "config_schema": {}
+    }
+  }
+}
