@@ -34,17 +34,19 @@ windows: $(BUILD_DIR)
 	$(WIN_CC) $(WIN_CFLAGS) $(SRCS) -o $(WIN_TARGET) $(WIN_LDFLAGS)
 	@echo "=== Windows DLL built: $(WIN_TARGET) ==="
 
-# ---- macOS (native, for local testing) ----
+# ---- macOS (native, self-contained hidapi) ----
 MAC_CC       = gcc
-MAC_CFLAGS   = -O2 -Wall -std=c11 \
+MAC_CFLAGS   = -O2 -Wall -std=c11 -fPIC \
                -DGDN_EXPORT="__attribute__((visibility(\"default\")))" \
-               -I$(GODOT_HEADERS) -I$(HIDAPI_DIR)/hidapi \
-               -I/opt/homebrew/include/hidapi
-MAC_LDFLAGS  = -shared -L/opt/homebrew/lib -lhidapi -framework IOKit -framework CoreFoundation
+               -I$(GODOT_HEADERS) -I$(HIDAPI_DIR)/hidapi -I$(HIDAPI_DIR)/mac
+MAC_HID_C    = $(HIDAPI_DIR)/mac/hid.c
+MAC_LDFLAGS  = -shared -Wl,-install_name,@rpath/libds5_native.dylib \
+               -framework IOKit -framework CoreFoundation \
+               -framework CoreAudio -framework AudioToolbox -lpthread
 MAC_TARGET   = $(BUILD_DIR)/libds5_native.dylib
 
 macos: $(BUILD_DIR)
-	$(MAC_CC) $(MAC_CFLAGS) $(SRC_C) -o $(MAC_TARGET) $(MAC_LDFLAGS)
+	$(MAC_CC) $(MAC_CFLAGS) $(SRC_C) $(MAC_HID_C) -o $(MAC_TARGET) $(MAC_LDFLAGS)
 	@echo "=== macOS dylib built: $(MAC_TARGET) ==="
 
 # ---- Linux (native, for Steam Deck / desktop Linux) ----
@@ -68,4 +70,7 @@ clean:
 	rm -rf $(BUILD_DIR)/*.dll $(BUILD_DIR)/*.dylib $(BUILD_DIR)/*.so
 	@echo "=== Cleaned ==="
 
-.PHONY: windows macos linux clean
+audit:
+	./audit_dependencies.sh
+
+.PHONY: windows macos linux clean audit

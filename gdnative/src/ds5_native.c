@@ -36,6 +36,10 @@
 #include <windows.h>
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
+#elif defined(__APPLE__)
+#include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/CoreAudio.h>
+#include <pthread.h>
 #elif defined(__linux__)
 #include <alsa/asoundlib.h>
 #endif
@@ -65,6 +69,8 @@ static int         ds_id[DS_MAX_DEV]  = {-1,-1,-1,-1};
 static uint8_t     ds_led[DS_MAX_DEV][DS_LED_REPORT_SZ];
 static int         g_ok = 0;
 
+static int _open_ds(int did);
+
 /* ---- helpers ---- */
 static void _led_init(int s) {
 	memset(ds_led[s], 0, DS_LED_REPORT_SZ);
@@ -82,6 +88,19 @@ static void _led_send(int s) {
 	   hid_write sends Output Reports; hid_send_feature_report may succeed
 	   but the device ignores it for LED control. */
 	hid_write(ds_h[s], ds_led[s], DS_LED_REPORT_SZ);
+}
+
+/* Route the normal right audio channel to the controller's internal speaker.
+ * The DualSense defaults to its headphone jack even when no headset is present. */
+static void _speaker_route_enable(int did) {
+	int s = _open_ds(did);
+	if (s < 0) return;
+	ds_led[s][1] |= 0xA0;  /* speaker volume + audio control */
+	ds_led[s][2] |= 0x80;  /* audio control 2 */
+	ds_led[s][6] = 0x64;   /* speaker hardware volume */
+	ds_led[s][8] = 0x30;   /* mute headphones, route right channel to speaker */
+	ds_led[s][38] = 0x02;  /* speaker preamp gain */
+	_led_send(s);
 }
 
 static int _find_slot(int did) {
@@ -336,8 +355,10 @@ static godot_variant m_mx_open(godot_object *o, void *md, void *ud,
 	(void)o; (void)md; (void)ud;
 	godot_variant r; CORE->godot_variant_new_bool(&r, false);
 	if (n < 2) return r;
+	int did = (int)CORE->godot_variant_as_int(a[0]);
 	int src_rate = (int)CORE->godot_variant_as_int(a[1]);
 	if (src_rate < 8000 || src_rate > 96000) src_rate = 48000;
+	_speaker_route_enable(did);
 	int ok = _spk_init(src_rate);
 	CORE->godot_variant_destroy(&r);
 	CORE->godot_variant_new_bool(&r, ok ? true : false);
@@ -408,6 +429,297 @@ static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
 
 	_spk_close();
 
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, true);
+	return r;
+}
+#elif defined(__APPLE__)
+#define SPK_NUM_BUFFERS      16
+#define SPK_MAX_FRAMES       16384
+#define SPK_DEVICE_RATE      48000
+
+static AudioQueueRef       _spk_queue = NULL;
+static AudioQueueBufferRef _spk_buffers[SPK_NUM_BUFFERS];
+static int                 _spk_busy[SPK_NUM_BUFFERS];
+static int                 _spk_open = 0;
+static int                 _spk_started = 0;
+static int                 _spk_src_rate = 48000;
+static pthread_mutex_t     _spk_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int _spk_name_matches(const char *text) {
+	if (text == NULL) return 0;
+	return strcasestr(text, "DualSense") != NULL
+		|| strcasestr(text, "Wireless Controller") != NULL
+		|| strcasestr(text, "PlayStation") != NULL
+		|| strcasestr(text, "PS5") != NULL;
+}
+
+static int _spk_device_has_output(AudioDeviceID device) {
+	AudioObjectPropertyAddress address = {
+		kAudioDevicePropertyStreamConfiguration,
+		kAudioDevicePropertyScopeOutput,
+		kAudioObjectPropertyElementMain
+	};
+	UInt32 size = 0;
+	if (AudioObjectGetPropertyDataSize(device, &address, 0, NULL, &size) != noErr || size == 0)
+		return 0;
+	AudioBufferList *list = (AudioBufferList *)malloc(size);
+	if (list == NULL) return 0;
+	int channels = 0;
+	if (AudioObjectGetPropertyData(device, &address, 0, NULL, &size, list) == noErr) {
+		for (UInt32 i = 0; i < list->mNumberBuffers; i++)
+			channels += (int)list->mBuffers[i].mNumberChannels;
+	}
+	free(list);
+	return channels > 0;
+}
+
+static CFStringRef _spk_find_device_uid(void) {
+	AudioObjectPropertyAddress devices_address = {
+		kAudioHardwarePropertyDevices,
+		kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain
+	};
+	UInt32 size = 0;
+	if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &devices_address,
+		0, NULL, &size) != noErr || size == 0)
+		return NULL;
+
+	AudioDeviceID *devices = (AudioDeviceID *)malloc(size);
+	if (devices == NULL) return NULL;
+	if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &devices_address,
+		0, NULL, &size, devices) != noErr) {
+		free(devices);
+		return NULL;
+	}
+
+	CFStringRef result = NULL;
+	UInt32 count = size / sizeof(AudioDeviceID);
+	for (UInt32 i = 0; i < count; i++) {
+		if (!_spk_device_has_output(devices[i])) continue;
+
+		AudioObjectPropertyAddress name_address = {
+			kAudioObjectPropertyName,
+			kAudioObjectPropertyScopeGlobal,
+			kAudioObjectPropertyElementMain
+		};
+		CFStringRef name = NULL;
+		UInt32 value_size = sizeof(name);
+		if (AudioObjectGetPropertyData(devices[i], &name_address, 0, NULL,
+			&value_size, &name) != noErr || name == NULL)
+			continue;
+
+		char name_utf8[256] = {0};
+		int matched = CFStringGetCString(name, name_utf8, sizeof(name_utf8),
+			kCFStringEncodingUTF8) && _spk_name_matches(name_utf8);
+		CFRelease(name);
+		if (!matched) continue;
+
+		AudioObjectPropertyAddress uid_address = {
+			kAudioDevicePropertyDeviceUID,
+			kAudioObjectPropertyScopeGlobal,
+			kAudioObjectPropertyElementMain
+		};
+		CFStringRef uid = NULL;
+		value_size = sizeof(uid);
+		if (AudioObjectGetPropertyData(devices[i], &uid_address, 0, NULL,
+			&value_size, &uid) == noErr && uid != NULL) {
+			result = uid;
+			fprintf(stderr, "[DS5] macOS speaker device found: %s\n", name_utf8);
+			break;
+		}
+	}
+
+	free(devices);
+	return result;
+}
+
+static void _spk_queue_callback(void *user_data, AudioQueueRef queue,
+	AudioQueueBufferRef buffer)
+{
+	(void)user_data; (void)queue;
+	pthread_mutex_lock(&_spk_lock);
+	for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
+		if (_spk_buffers[i] == buffer) {
+			_spk_busy[i] = 0;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&_spk_lock);
+}
+
+static void _spk_close(void) {
+	pthread_mutex_lock(&_spk_lock);
+	AudioQueueRef queue = _spk_queue;
+	_spk_queue = NULL;
+	_spk_open = 0;
+	_spk_started = 0;
+	memset(_spk_buffers, 0, sizeof(_spk_buffers));
+	memset(_spk_busy, 0, sizeof(_spk_busy));
+	pthread_mutex_unlock(&_spk_lock);
+	if (queue != NULL) {
+		AudioQueueStop(queue, true);
+		AudioQueueDispose(queue, true);
+	}
+}
+
+static int _spk_init(int src_rate) {
+	if (_spk_open) return 1;
+
+	CFStringRef device_uid = _spk_find_device_uid();
+	if (device_uid == NULL) {
+		fprintf(stderr, "[DS5] macOS DualSense audio output not found.\n");
+		return 0;
+	}
+
+	AudioStreamBasicDescription format;
+	memset(&format, 0, sizeof(format));
+	format.mSampleRate = SPK_DEVICE_RATE;
+	format.mFormatID = kAudioFormatLinearPCM;
+	format.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
+	format.mBytesPerPacket = 4;
+	format.mFramesPerPacket = 1;
+	format.mBytesPerFrame = 4;
+	format.mChannelsPerFrame = 2;
+	format.mBitsPerChannel = 16;
+
+	OSStatus status = AudioQueueNewOutput(&format, _spk_queue_callback, NULL,
+		NULL, NULL, 0, &_spk_queue);
+	if (status == noErr) {
+		status = AudioQueueSetProperty(_spk_queue, kAudioQueueProperty_CurrentDevice,
+			&device_uid, sizeof(device_uid));
+	}
+	CFRelease(device_uid);
+	if (status != noErr) {
+		fprintf(stderr, "[DS5] macOS AudioQueue open failed: %d\n", (int)status);
+		_spk_close();
+		return 0;
+	}
+
+	for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
+		status = AudioQueueAllocateBuffer(_spk_queue,
+			SPK_MAX_FRAMES * 2 * sizeof(int16_t), &_spk_buffers[i]);
+		if (status != noErr) {
+			fprintf(stderr, "[DS5] macOS AudioQueue buffer allocation failed: %d\n", (int)status);
+			_spk_close();
+			return 0;
+		}
+	}
+
+	_spk_src_rate = src_rate;
+	_spk_open = 1;
+	return 1;
+}
+
+static int _spk_write(const float *stereo, int frames, float vol) {
+	if (!_spk_open || _spk_queue == NULL || frames < 1) return 0;
+
+	pthread_mutex_lock(&_spk_lock);
+	int slot = -1;
+	for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
+		if (!_spk_busy[i]) { slot = i; break; }
+	}
+	if (slot < 0 || _spk_buffers[slot] == NULL) {
+		pthread_mutex_unlock(&_spk_lock);
+		return 0;
+	}
+	_spk_busy[slot] = 1;
+	AudioQueueBufferRef buffer = _spk_buffers[slot];
+	pthread_mutex_unlock(&_spk_lock);
+
+	double ratio = (double)SPK_DEVICE_RATE / (double)_spk_src_rate;
+	int dst_frames = (int)(frames * ratio) + 1;
+	if (dst_frames > SPK_MAX_FRAMES) dst_frames = SPK_MAX_FRAMES;
+	int16_t *output = (int16_t *)buffer->mAudioData;
+	for (int j = 0; j < dst_frames; j++) {
+		double src_pos = j / ratio;
+		int idx = (int)src_pos;
+		double frac = src_pos - (double)idx;
+		float mono_a = idx < frames ? (stereo[idx * 2] + stereo[idx * 2 + 1]) * 0.5f * vol : 0.0f;
+		float mono_b = idx + 1 < frames ? (stereo[(idx + 1) * 2] + stereo[(idx + 1) * 2 + 1]) * 0.5f * vol : mono_a;
+		float mono = mono_a + (mono_b - mono_a) * (float)frac;
+		if (mono > 1.0f) mono = 1.0f;
+		else if (mono < -1.0f) mono = -1.0f;
+		output[j * 2] = 0;
+		output[j * 2 + 1] = (int16_t)(mono * 32767.0f);
+	}
+	buffer->mAudioDataByteSize = (UInt32)(dst_frames * 2 * sizeof(int16_t));
+
+	OSStatus status = AudioQueueEnqueueBuffer(_spk_queue, buffer, 0, NULL);
+	if (status != noErr) {
+		pthread_mutex_lock(&_spk_lock);
+		_spk_busy[slot] = 0;
+		pthread_mutex_unlock(&_spk_lock);
+		return 0;
+	}
+	if (!_spk_started) {
+		status = AudioQueueStart(_spk_queue, NULL);
+		if (status != noErr) return 0;
+		_spk_started = 1;
+	}
+	return 1;
+}
+
+static godot_variant m_mx_open(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (n < 2) return r;
+	int did = (int)CORE->godot_variant_as_int(a[0]);
+	int src_rate = (int)CORE->godot_variant_as_int(a[1]);
+	if (src_rate < 8000 || src_rate > 96000) src_rate = 48000;
+	_speaker_route_enable(did);
+	int ok = _spk_init(src_rate);
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, ok ? true : false);
+	return r;
+}
+
+static godot_variant m_mx_write(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (n < 3 || !_spk_open) return r;
+	godot_pool_vector2_array pva = CORE->godot_variant_as_pool_vector2_array(a[1]);
+	int frames = CORE->godot_pool_vector2_array_size(&pva);
+	if (frames < 1) {
+		CORE->godot_pool_vector2_array_destroy(&pva);
+		return r;
+	}
+	godot_pool_vector2_array_read_access *ra = CORE->godot_pool_vector2_array_read(&pva);
+	const float *samples = (const float *)CORE->godot_pool_vector2_array_read_access_ptr(ra);
+	float vol = (float)CORE->godot_variant_as_real(a[2]);
+	int ok = _spk_write(samples, frames, vol);
+	CORE->godot_pool_vector2_array_read_access_destroy(ra);
+	CORE->godot_pool_vector2_array_destroy(&pva);
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, ok ? true : false);
+	return r;
+}
+
+static godot_variant m_mx_submit(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false); return r;
+}
+
+static godot_variant m_mx_flush(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, _spk_open ? true : false); return r;
+}
+
+static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (!_spk_open) return r;
+	_spk_close();
 	CORE->godot_variant_destroy(&r);
 	CORE->godot_variant_new_bool(&r, true);
 	return r;
@@ -607,8 +919,10 @@ static godot_variant m_mx_open(godot_object *o, void *md, void *ud,
 	(void)o; (void)md; (void)ud;
 	godot_variant r; CORE->godot_variant_new_bool(&r, false);
 	if (n < 2) return r;
+	int did = (int)CORE->godot_variant_as_int(a[0]);
 	int src_rate = (int)CORE->godot_variant_as_int(a[1]);
 	if (src_rate < 8000 || src_rate > 96000) src_rate = 48000;
+	_speaker_route_enable(did);
 	int ok = _spk_init(src_rate);
 	CORE->godot_variant_destroy(&r);
 	CORE->godot_variant_new_bool(&r, ok ? true : false);
@@ -742,6 +1056,8 @@ void GDN_EXPORT godot_gdnative_terminate(godot_gdnative_terminate_options *opts)
 	(void)opts;
 
 #ifdef _WIN32
+	_spk_close();
+#elif defined(__APPLE__)
 	_spk_close();
 #elif defined(__linux__)
 	_spk_close();
