@@ -12,29 +12,10 @@ var _config_root = null
 func _ready() -> void:
 	pause_mode = Node.PAUSE_MODE_PROCESS
 	set_process(true)
-	set_process_input(true)
 
 
 func _process(_delta: float) -> void:
 	_poll_settings_menu()
-
-
-func _input(event: InputEvent) -> void:
-	if _settings_menu == null or not is_instance_valid(_settings_menu) or not _settings_menu.is_visible_in_tree():
-		return
-	if _tab_container == null or not is_instance_valid(_tab_container):
-		return
-
-	if event.is_action_pressed("ltrigger"):
-		var prev_tab = max(_tab_container.current_tab - 1, 0)
-		if prev_tab != _tab_container.current_tab:
-			_tab_container.current_tab = prev_tab
-			get_tree().set_input_as_handled()
-	elif event.is_action_pressed("rtrigger"):
-		var next_tab = min(_tab_container.current_tab + 1, _tab_container.get_child_count() - 1)
-		if next_tab != _tab_container.current_tab:
-			_tab_container.current_tab = next_tab
-			get_tree().set_input_as_handled()
 
 
 func _poll_settings_menu() -> void:
@@ -77,12 +58,10 @@ func _ensure_config_tab(menu_options: Node) -> void:
 	if _config_root.get_parent() != null:
 		_config_root.get_parent().remove_child(_config_root)
 
-	var tab = ScrollContainer.new()
+	var tab = MarginContainer.new()
 	tab.name = "DualSensePlus"
 	tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	tab.scroll_horizontal_enabled = false
-	tab.scroll_vertical_enabled = true
 	tab_container.add_child(tab)
 
 	tab_container.move_child(tab, tab_container.get_child_count() - 1)
