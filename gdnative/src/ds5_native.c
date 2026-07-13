@@ -137,12 +137,13 @@ static int _open_ds(int did) {
  * ================================================================ */
 typedef struct { int _unused; } ds5_obj;
 
-static godot_object *ds5_create(godot_object *p, void *d) {
+static void *ds5_create(godot_object *p, void *d) {
 	(void)p; (void)d;
-	return (godot_object *)CORE->godot_alloc(sizeof(ds5_obj));
+	return CORE->godot_alloc(sizeof(ds5_obj));
 }
 static void ds5_destroy(godot_object *p, void *d, void *ud) {
-	(void)d; (void)ud; CORE->godot_free(p);
+	(void)p; (void)d;
+	CORE->godot_free(ud);
 }
 
 /* ================================================================
@@ -374,7 +375,10 @@ static godot_variant m_mx_write(godot_object *o, void *md, void *ud,
 
 	godot_pool_vector2_array pva = CORE->godot_variant_as_pool_vector2_array(a[1]);
 	int frames = CORE->godot_pool_vector2_array_size(&pva);
-	if (frames < 1) return r;
+	if (frames < 1) {
+		CORE->godot_pool_vector2_array_destroy(&pva);
+		return r;
+	}
 
 	godot_pool_vector2_array_read_access *ra =
 		CORE->godot_pool_vector2_array_read(&pva);
@@ -385,6 +389,7 @@ static godot_variant m_mx_write(godot_object *o, void *md, void *ud,
 	int ok = _spk_write(samples, frames, vol);
 
 	CORE->godot_pool_vector2_array_read_access_destroy(ra);
+	CORE->godot_pool_vector2_array_destroy(&pva);
 
 	CORE->godot_variant_destroy(&r);
 	CORE->godot_variant_new_bool(&r, ok ? true : false);
@@ -646,7 +651,10 @@ static godot_variant m_mx_write(godot_object *o, void *md, void *ud,
 
 	godot_pool_vector2_array pva = CORE->godot_variant_as_pool_vector2_array(a[1]);
 	int frames = CORE->godot_pool_vector2_array_size(&pva);
-	if (frames < 1) return r;
+	if (frames < 1) {
+		CORE->godot_pool_vector2_array_destroy(&pva);
+		return r;
+	}
 
 	godot_pool_vector2_array_read_access *ra =
 		CORE->godot_pool_vector2_array_read(&pva);
@@ -657,6 +665,7 @@ static godot_variant m_mx_write(godot_object *o, void *md, void *ud,
 	int ok = _spk_write(samples, frames, vol);
 
 	CORE->godot_pool_vector2_array_read_access_destroy(ra);
+	CORE->godot_pool_vector2_array_destroy(&pva);
 
 	CORE->godot_variant_destroy(&r);
 	CORE->godot_variant_new_bool(&r, ok ? true : false);
