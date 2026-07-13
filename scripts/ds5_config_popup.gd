@@ -2,6 +2,9 @@ extends PopupPanel
 class_name DS5ConfigPopup
 
 const MOD_ID = "wangerry-DualSensePlus"
+const MENU_FONT_PATH = "res://resources/fonts/actual/base/font_menus.tres"
+const TOGGLE_FONT_PATH = "res://resources/fonts/actual/base/font_40_outline.tres"
+const BUTTON_HOVER_STYLE_PATH = "res://resources/themes/button_styles/button_hover.tres"
 
 const TAB_GENERAL = "general"
 const TAB_BATTLE = "battle"
@@ -273,9 +276,8 @@ var _value_labels = {}
 var _updating_ui = false
 var embedded_mode = false
 var _title_label = null
-var _subtitle_label = null
-var _tab_container = null
 var _first_focusable = null
+var _focusable_controls = []
 
 
 func _ready() -> void:
@@ -299,6 +301,11 @@ func _input(event) -> void:
 
 
 func _build_ui() -> void:
+	_controls.clear()
+	_value_labels.clear()
+	_focusable_controls.clear()
+	_first_focusable = null
+
 	var margin = MarginContainer.new()
 	margin.add_constant_override("margin_left", 24)
 	margin.add_constant_override("margin_top", 20)
@@ -320,46 +327,24 @@ func _build_ui() -> void:
 	_title_label.add_font_size_override("font_size", 44)
 	vbox.add_child(_title_label)
 
-	_subtitle_label = Label.new()
-	_subtitle_label.text = _t(
-		"配置会自动保存并即时生效，支持中文和英文。",
-		"Changes save automatically and apply immediately. English and Chinese only."
-	)
-	_subtitle_label.align = Label.ALIGN_CENTER
-	_subtitle_label.autowrap = true
-	_subtitle_label.rect_min_size = Vector2(0, 52)
-	_subtitle_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_subtitle_label.add_font_size_override("font_size", 26)
-	vbox.add_child(_subtitle_label)
-
 	var scroll = ScrollContainer.new()
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.scroll_horizontal_enabled = false
+	scroll.follow_focus = true
 	vbox.add_child(scroll)
 
-	_tab_container = TabContainer.new()
-	_tab_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_tab_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_tab_container)
-
-	var tabs = {}
-	tabs[TAB_GENERAL] = _make_tab(_t("常规", "General"))
-	tabs[TAB_BATTLE] = _make_tab(_t("战斗", "Battle"))
-	tabs[TAB_CONTROLLER] = _make_tab(_t("手柄", "Controllers"))
-	tabs[TAB_AUDIO] = _make_tab(_t("音频与灯条", "Audio & lightbar"))
-
-	_tab_container.add_child(tabs[TAB_GENERAL])
-	_tab_container.add_child(tabs[TAB_BATTLE])
-	_tab_container.add_child(tabs[TAB_CONTROLLER])
-	_tab_container.add_child(tabs[TAB_AUDIO])
+	var settings = VBoxContainer.new()
+	settings.name = "Settings"
+	settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	settings.add_constant_override("separation", 25)
+	scroll.add_child(settings)
 
 	for def in SETTING_DEFS:
-		var tab = tabs[def.group]
 		if def.type == "toggle":
-			_add_toggle_setting(tab, def)
+			_add_toggle_setting(settings, def)
 		else:
-			_add_slider_setting(tab, def)
+			_add_slider_setting(settings, def)
 
 	var buttons = HBoxContainer.new()
 	buttons.add_constant_override("separation", 16)
@@ -373,6 +358,7 @@ func _build_ui() -> void:
 	reset_button.focus_mode = Control.FOCUS_ALL
 	reset_button.connect("pressed", self, "_on_reset_pressed")
 	buttons.add_child(reset_button)
+	_register_focusable(reset_button)
 
 	var close_button = Button.new()
 	close_button.name = "CloseButton"
@@ -382,56 +368,22 @@ func _build_ui() -> void:
 	if not embedded_mode:
 		close_button.connect("pressed", self, "_close_popup")
 		buttons.add_child(close_button)
+		_register_focusable(close_button)
 
-	_first_focusable = reset_button
-	if not embedded_mode:
-		_first_focusable = close_button
-
-
-func _make_tab(tab_title: String) -> VBoxContainer:
-	var tab = VBoxContainer.new()
-	tab.name = tab_title
-	tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	tab.add_constant_override("separation", 14)
-	tab.margin_left = 8
-	tab.margin_top = 8
-	tab.margin_right = 8
-	tab.margin_bottom = 8
-	return tab
+	_wire_focus_chain()
 
 
 func _add_toggle_setting(parent: VBoxContainer, def: Dictionary) -> void:
-	var container = VBoxContainer.new()
-	container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	container.add_constant_override("separation", 10)
-	parent.add_child(container)
-
-	var top = HBoxContainer.new()
-	top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_constant_override("separation", 12)
-	container.add_child(top)
-
-	var label = Label.new()
-	label.text = _localized(def)
-	label.clip_text = true
-	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	label.add_font_size_override("font_size", 28)
-	top.add_child(label)
-
 	var toggle = CheckButton.new()
-	toggle.text = _t("启用", "Enabled")
+	toggle.name = str(def.key)
+	toggle.text = _localized(def)
+	toggle.rect_min_size = Vector2(0, 70)
+	toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	toggle.focus_mode = Control.FOCUS_ALL
+	toggle.add_font_override("font", load(TOGGLE_FONT_PATH))
+	toggle.add_stylebox_override("hover_pressed", load(BUTTON_HOVER_STYLE_PATH))
 	toggle.connect("toggled", self, "_on_toggle_toggled", [def])
-	top.add_child(toggle)
-
-	var desc = Label.new()
-	desc.text = _localized_desc(def)
-	desc.autowrap = true
-	desc.rect_min_size = Vector2(0, 44)
-	desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	desc.add_font_size_override("font_size", 22)
-	container.add_child(desc)
+	parent.add_child(toggle)
 
 	_controls[def.key] = toggle
 	_value_labels[def.key] = null
@@ -439,45 +391,37 @@ func _add_toggle_setting(parent: VBoxContainer, def: Dictionary) -> void:
 
 
 func _add_slider_setting(parent: VBoxContainer, def: Dictionary) -> void:
-	var container = VBoxContainer.new()
-	container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	container.add_constant_override("separation", 10)
-	parent.add_child(container)
-
-	var top = HBoxContainer.new()
-	top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_constant_override("separation", 12)
-	container.add_child(top)
+	var row = HBoxContainer.new()
+	row.name = str(def.key)
+	row.rect_min_size = Vector2(0, 64)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_constant_override("separation", 50)
+	parent.add_child(row)
 
 	var label = Label.new()
 	label.text = _localized(def)
 	label.clip_text = true
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	label.add_font_size_override("font_size", 28)
-	top.add_child(label)
-
-	var value_label = Label.new()
-	value_label.align = Label.ALIGN_RIGHT
-	value_label.rect_min_size = Vector2(120, 0)
-	value_label.clip_text = true
-	top.add_child(value_label)
+	label.add_font_override("font", load(MENU_FONT_PATH))
+	row.add_child(label)
 
 	var slider = HSlider.new()
 	slider.min_value = float(def.min) * 100.0
 	slider.max_value = float(def.max) * 100.0
 	slider.step = float(def.step)
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.rect_min_size = Vector2(200, 0)
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.focus_mode = Control.FOCUS_ALL
-	slider.connect("value_changed", self, "_on_slider_value_changed", [def, value_label])
-	container.add_child(slider)
+	row.add_child(slider)
 
-	var desc = Label.new()
-	desc.text = _localized_desc(def)
-	desc.autowrap = true
-	desc.rect_min_size = Vector2(0, 44)
-	desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	desc.add_font_size_override("font_size", 22)
-	container.add_child(desc)
+	var value_label = Label.new()
+	value_label.align = Label.ALIGN_RIGHT
+	value_label.rect_min_size = Vector2(90, 0)
+	value_label.clip_text = true
+	value_label.add_font_override("font", load(MENU_FONT_PATH))
+	row.add_child(value_label)
+
+	slider.connect("value_changed", self, "_on_slider_value_changed", [def, value_label])
 
 	_controls[def.key] = slider
 	_value_labels[def.key] = value_label
@@ -485,8 +429,20 @@ func _add_slider_setting(parent: VBoxContainer, def: Dictionary) -> void:
 
 
 func _register_focusable(control: Control) -> void:
+	_focusable_controls.append(control)
 	if _first_focusable == null:
 		_first_focusable = control
+
+
+func _wire_focus_chain() -> void:
+	for index in range(_focusable_controls.size()):
+		var control = _focusable_controls[index]
+		var previous = _focusable_controls[max(index - 1, 0)]
+		var next = _focusable_controls[min(index + 1, _focusable_controls.size() - 1)]
+		control.focus_neighbour_top = control.get_path_to(previous)
+		control.focus_previous = control.get_path_to(previous)
+		control.focus_neighbour_bottom = control.get_path_to(next)
+		control.focus_next = control.get_path_to(next)
 
 
 func _load_config_into_ui() -> void:
