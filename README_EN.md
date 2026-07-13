@@ -2,9 +2,10 @@
 
 [![ModLoader](https://img.shields.io/badge/ModLoader-6.2.0-blue)](https://github.com/GodotModding/mod-loader)
 [![Brotato](https://img.shields.io/badge/Brotato-1.1.15.4-green)](https://store.steampowered.com/app/1942280/Brotato/)
-[![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)]()
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)]()
 
 Adds PS5 DualSense controller support to Brotato: **audio-reactive vibration**, **adaptive lightbar**, and **controller speaker audio**.
+Adds a dedicated settings tab with English and Chinese support.
 
 ## Features
 
@@ -45,7 +46,7 @@ Adds PS5 DualSense controller support to Brotato: **audio-reactive vibration**, 
 3. Place the zip in Brotato's `mods` directory
 4. Launch the game
 
-> **Note:** Windows only. PS5 DualSense controller must be connected via USB (Bluetooth does not support speaker audio).
+> **Note:** Windows / macOS / Linux supported. PS5 DualSense controller must be connected via USB (Bluetooth does not support speaker audio).
 
 ## Project Structure
 
@@ -83,11 +84,13 @@ Adds PS5 DualSense controller support to Brotato: **audio-reactive vibration**, 
 
 ## Development
 
-### Build GDNative (Windows only)
+### Build GDNative
 
 ```bash
 cd gdnative
 make windows
+make macos
+make linux
 ```
 
 ### Package & Deploy
@@ -96,18 +99,13 @@ make windows
 bash deploy.sh
 ```
 
-### Local Development (macOS)
-
-```bash
-cd gdnative
-make macos
-```
+Linux builds now include speaker audio support via ALSA; Windows keeps using waveOut.
 
 ## Technical Notes
 
 - **Sample rate resampling**: Godot Mix Rate → 48kHz (DualSense speaker native)
 - **HID lightbar control**: 63-byte USB Output Report via hidapi
-- **WaveOut streaming**: 16 direct buffers, no ring buffer architecture
+- **WaveOut / ALSA streaming**: Windows uses waveOut, Linux uses ALSA, both without a ring buffer
 - **AudioEffectCapture**: Attached to game's "Sound" bus for engine-side mixing
 - **Script extensions**: Hook into game scripts via ModLoader's `install_script_extension`
 

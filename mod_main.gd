@@ -15,11 +15,14 @@ func _init() -> void:
 	_install_extension("extensions/sound_manager_ext.gd", "SoundManager")
 	_install_extension("extensions/sound_manager_2d_ext.gd", "SoundManager2D")
 	_install_extension("extensions/player_ext.gd", "Player")
+	_install_extension("extensions/ui_better_tab_container_ext.gd", "UIBetterTabContainer")
 
 
 func _ready() -> void:
 	ModLoaderLog.info("DualSensePlus loaded.", LOG_NAME)
+	_ensure_default_config()
 	_add_ds5_vibration_manager()
+	_add_ds5_settings_tab_manager()
 
 
 func _install_extension(rel_path: String, name: String) -> void:
@@ -47,3 +50,35 @@ func _add_ds5_vibration_manager() -> void:
 	node.set_script(script_res)
 	add_child(node)
 	ModLoaderLog.info("DS5VibrationManager added.", LOG_NAME)
+
+
+func _add_ds5_settings_tab_manager() -> void:
+	var script_path = mod_dir_path.plus_file("scripts/ds5_settings_tab_manager.gd")
+	var file = File.new()
+	if not file.file_exists(script_path):
+		ModLoaderLog.error("Missing settings tab manager: " + script_path, LOG_NAME)
+		return
+	var script_res = load(script_path)
+	if script_res == null:
+		ModLoaderLog.error("Failed to load settings tab manager.", LOG_NAME)
+		return
+	var node = Node.new()
+	node.name = "DS5SettingsTabManager"
+	node.set_script(script_res)
+	add_child(node)
+	ModLoaderLog.info("DS5SettingsTabManager added.", LOG_NAME)
+
+
+func _ensure_default_config() -> void:
+	var mod_data = ModLoaderMod.get_mod_data("wangerry-DualSensePlus")
+	if mod_data == null or mod_data.manifest == null:
+		return
+
+	var default_config = mod_data.manifest.load_mod_config_defaults()
+	if default_config == null:
+		ModLoaderLog.error("Failed to load or create default config for DualSensePlus.", LOG_NAME)
+		return
+
+	if mod_data.current_config == null:
+		ModLoaderConfig.set_current_config(default_config)
+		ModLoaderLog.info("Default config activated for DualSensePlus.", LOG_NAME)

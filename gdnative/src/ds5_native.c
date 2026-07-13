@@ -1,7 +1,7 @@
 /*
  * ds5_native.c — GDNative Plugin: DualSense Lightbar + Speaker
  * ==============================================================
- * Godot 3.x GDNative. Compile: make -f Makefile windows
+ * Godot 3.x GDNative. Compile: make -f Makefile windows|macos|linux
  *
  * Lightbar (HID):
  *   DS5Native.ds5_set_lightbar(device_id, r, g, b) -> bool
@@ -20,6 +20,8 @@
  */
 
 #include <string.h>
+#include <strings.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -29,11 +31,13 @@
 /* hidapi */
 #include <hidapi.h>
 
-/* Windows audio */
+/* Platform audio */
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
 #pragma comment(lib, "winmm.lib")
+#elif defined(__linux__)
+#include <alsa/asoundlib.h>
 #endif
 
 /* ---- GDNative wrapper globals (all required by GDNATIVE_API_INIT) ---- */
@@ -176,7 +180,7 @@ static godot_variant m_set_lb(godot_object *o, void *md, void *ud,
  * We resample to 48kHz (DS5 speaker rate), convert to mono int16,
  * and send to waveOut.
  * ================================================================ */
-#ifdef _WIN32
+#if defined(_WIN32)
 #define SPK_NUM_BUFFERS      16
 #define SPK_MAX_SAMPLES      16384
 #define SPK_DEVICE_RATE      48000
@@ -431,8 +435,268 @@ static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
 	return r;
 }
 
+#elif defined(__linux__)
+#define SPK_MAX_SAMPLES      16384
+#define SPK_DEVICE_RATE      48000
+
+static snd_pcm_t *_spk_dev = NULL;
+static int       _spk_open = 0;
+static int       _spk_src_rate = 48000;
+static int16_t  *_spk_buf = NULL;
+static int       _spk_buf_cap = 0;
+
+static void _spk_close(void) {
+	if (_spk_dev != NULL) {
+		snd_pcm_drain(_spk_dev);
+		snd_pcm_close(_spk_dev);
+		_spk_dev = NULL;
+	}
+	_spk_open = 0;
+	free(_spk_buf);
+	_spk_buf = NULL;
+	_spk_buf_cap = 0;
+}
+
+static int _spk_buf_ensure(int needed_frames) {
+	if (needed_frames <= _spk_buf_cap) return 1;
+	int new_cap = _spk_buf_cap > 0 ? _spk_buf_cap : SPK_MAX_SAMPLES;
+	while (new_cap < needed_frames) {
+		new_cap *= 2;
+	}
+	int16_t *new_buf = (int16_t *)realloc(_spk_buf, (size_t)new_cap * sizeof(int16_t));
+	if (new_buf == NULL) return 0;
+	_spk_buf = new_buf;
+	_spk_buf_cap = new_cap;
+	return 1;
+}
+
+static int _spk_name_matches(const char *text) {
+	if (text == NULL) return 0;
+	return strcasestr(text, "DualSense") != NULL
+		|| strcasestr(text, "Wireless Controller") != NULL
+		|| strcasestr(text, "PlayStation") != NULL
+		|| strcasestr(text, "PS5") != NULL;
+}
+
+static int _spk_try_open_pcm(const char *name) {
+	if (name == NULL || name[0] == '\0') return 0;
+	if (snd_pcm_open(&_spk_dev, name, SND_PCM_STREAM_PLAYBACK, 0) < 0) {
+		_spk_dev = NULL;
+		return 0;
+	}
+
+	int err = snd_pcm_set_params(
+		_spk_dev,
+		SND_PCM_FORMAT_S16_LE,
+		SND_PCM_ACCESS_RW_INTERLEAVED,
+		1,
+		SPK_DEVICE_RATE,
+		1,
+		250000
+	);
+	if (err < 0) {
+		snd_pcm_close(_spk_dev);
+		_spk_dev = NULL;
+		return 0;
+	}
+
+	return 1;
+}
+
+static int _spk_find_and_open(void) {
+	void **hints = NULL;
+	if (snd_device_name_hint(-1, "pcm", &hints) < 0) {
+		return 0;
+	}
+
+	int opened = 0;
+	for (void **cur = hints; cur != NULL && *cur != NULL; cur++) {
+		char *name = snd_device_name_get_hint(*cur, "NAME");
+		char *desc = snd_device_name_get_hint(*cur, "DESC");
+		char *ioid = snd_device_name_get_hint(*cur, "IOID");
+		int playback_ok = (ioid == NULL || strcmp(ioid, "Output") == 0);
+		int matched = playback_ok && (_spk_name_matches(name) || _spk_name_matches(desc));
+
+		if (matched) {
+			if (_spk_try_open_pcm(name)) {
+				opened = 1;
+				fprintf(stderr, "[DS5] Linux speaker opened: %s\n", desc != NULL ? desc : name);
+				free(name);
+				free(desc);
+				free(ioid);
+				break;
+			}
+		}
+
+		free(name);
+		free(desc);
+		free(ioid);
+	}
+
+	snd_device_name_free_hint(hints);
+	return opened;
+}
+
+static int _spk_init(int src_rate) {
+	if (_spk_open) return 1;
+	_spk_src_rate = src_rate;
+	if (!_spk_find_and_open()) {
+		fprintf(stderr, "[DS5] Linux speaker PCM not found. Controller speaker audio disabled.\n");
+		return 0;
+	}
+	_spk_open = 1;
+	return 1;
+}
+
+static int _spk_write_pcm(const int16_t *samples, int frames) {
+	if (!_spk_open || _spk_dev == NULL || samples == NULL || frames <= 0) return 0;
+
+	const int16_t *ptr = samples;
+	int remaining = frames;
+	while (remaining > 0) {
+		snd_pcm_sframes_t written = snd_pcm_writei(_spk_dev, ptr, remaining);
+		if (written == -EPIPE) {
+			snd_pcm_prepare(_spk_dev);
+			continue;
+		}
+		if (written == -ESTRPIPE) {
+			while ((written = snd_pcm_resume(_spk_dev)) == -EAGAIN) {
+				usleep(1000);
+			}
+			if (written < 0) {
+				snd_pcm_prepare(_spk_dev);
+			}
+			continue;
+		}
+		if (written < 0) {
+			if (snd_pcm_recover(_spk_dev, (int)written, 1) < 0) {
+				return 0;
+			}
+			continue;
+		}
+		ptr += written;
+		remaining -= (int)written;
+	}
+
+	return 1;
+}
+
+static int _spk_write(const float *stereo, int frames, float vol) {
+	if (!_spk_open || frames < 1) return 0;
+
+	double ratio = (double)SPK_DEVICE_RATE / (double)_spk_src_rate;
+	int dst_frames = (int)(frames * ratio) + 1;
+	if (dst_frames < 1) dst_frames = 1;
+	if (!_spk_buf_ensure(dst_frames)) return 0;
+
+	for (int j = 0; j < dst_frames; j++) {
+		double src_pos = j / ratio;
+		int idx = (int)src_pos;
+		double frac = src_pos - (double)idx;
+
+		float mono_a = 0.0f;
+		float mono_b = 0.0f;
+		if (idx < frames) {
+			mono_a = (stereo[idx * 2] + stereo[idx * 2 + 1]) * 0.5f * vol;
+		}
+		if (idx + 1 < frames) {
+			mono_b = (stereo[(idx + 1) * 2] + stereo[(idx + 1) * 2 + 1]) * 0.5f * vol;
+		} else {
+			mono_b = mono_a;
+		}
+
+		float mono = mono_a + (mono_b - mono_a) * (float)frac;
+		if (mono > 1.0f) mono = 1.0f;
+		else if (mono < -1.0f) mono = -1.0f;
+		_spk_buf[j] = (int16_t)(mono * 32767.0f);
+	}
+
+	return _spk_write_pcm(_spk_buf, dst_frames);
+}
+
+static void _spk_pump(void) {
+	if (_spk_open && _spk_dev != NULL) {
+		snd_pcm_sframes_t avail = snd_pcm_avail_update(_spk_dev);
+		if (avail < 0) {
+			snd_pcm_recover(_spk_dev, (int)avail, 1);
+		}
+	}
+}
+
+static godot_variant m_mx_open(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (n < 2) return r;
+	int src_rate = (int)CORE->godot_variant_as_int(a[1]);
+	if (src_rate < 8000 || src_rate > 96000) src_rate = 48000;
+	int ok = _spk_init(src_rate);
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, ok ? true : false);
+	return r;
+}
+
+static godot_variant m_mx_write(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (n < 3 || !_spk_open) return r;
+
+	godot_pool_vector2_array pva = CORE->godot_variant_as_pool_vector2_array(a[1]);
+	int frames = CORE->godot_pool_vector2_array_size(&pva);
+	if (frames < 1) return r;
+
+	godot_pool_vector2_array_read_access *ra =
+		CORE->godot_pool_vector2_array_read(&pva);
+	const godot_vector2 *ptr = CORE->godot_pool_vector2_array_read_access_ptr(ra);
+	const float *samples = (const float *)ptr;
+	float vol = (float)CORE->godot_variant_as_real(a[2]);
+
+	int ok = _spk_write(samples, frames, vol);
+
+	CORE->godot_pool_vector2_array_read_access_destroy(ra);
+
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, ok ? true : false);
+	return r;
+}
+
+static godot_variant m_mx_submit(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false); return r;
+}
+
+static godot_variant m_mx_flush(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	_spk_pump();
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, _spk_open ? true : false);
+	return r;
+}
+
+static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud; (void)n; (void)a;
+	godot_variant r; CORE->godot_variant_new_bool(&r, false);
+	if (!_spk_open) return r;
+
+	_spk_close();
+
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, true);
+	return r;
+}
+
 #else
-/* ---- Stubs for non-Windows ---- */
+/* ---- Stubs for unsupported platforms ---- */
 static godot_variant m_mx_open(godot_object *o, void *md, void *ud,
 	int n, godot_variant **a)
 {
@@ -510,6 +774,8 @@ void GDN_EXPORT godot_gdnative_terminate(godot_gdnative_terminate_options *opts)
 		waveOutClose(_spk_dev); _spk_dev = NULL;
 		_spk_open = 0;
 	}
+#elif defined(__linux__)
+	_spk_close();
 #endif
 
 	for (int i = 0; i < DS_MAX_DEV; i++)

@@ -2,6 +2,10 @@
 
 [entry]
 Windows.64="res://mods-unpacked/wangerry-DualSensePlus/gdnative/build/libds5_native.dll"
+OSX.64="res://mods-unpacked/wangerry-DualSensePlus/gdnative/build/libds5_native.dylib"
+X11.64="res://mods-unpacked/wangerry-DualSensePlus/gdnative/build/libds5_native.so"
 
 [dependencies]
 Windows.64=[  ]
+OSX.64=[  ]
+X11.64=[  ]

@@ -4,6 +4,7 @@
 # Targets:
 #   make windows   — cross-compile 64-bit Windows DLL (via mingw-w64)
 #   make macos     — compile macOS dylib (for local testing)
+#   make linux     — compile Linux .so (Steam Deck / X11)
 #   make clean
 # ================================================================
 
@@ -17,6 +18,7 @@ BUILD_DIR     = build
 SRC_C   = $(SRC_DIR)/ds5_native.c
 HID_C   = $(HIDAPI_DIR)/windows/hid.c
 SRCS    = $(SRC_C) $(HID_C)
+LINUX_SRCS = $(SRC_C) $(HIDAPI_DIR)/linux/hid.c
 
 # ---- Windows (cross-compile via mingw-w64) ----
 WIN_CC       = x86_64-w64-mingw32-gcc
@@ -44,6 +46,19 @@ MAC_TARGET   = $(BUILD_DIR)/libds5_native.dylib
 macos: $(BUILD_DIR)
 	$(MAC_CC) $(MAC_CFLAGS) $(SRC_C) -o $(MAC_TARGET) $(MAC_LDFLAGS)
 	@echo "=== macOS dylib built: $(MAC_TARGET) ==="
+
+# ---- Linux (native, for Steam Deck / desktop Linux) ----
+LINUX_CC       = gcc
+LINUX_CFLAGS   = -O2 -Wall -std=c11 -fPIC -D_GNU_SOURCE \
+               -DGDN_EXPORT="__attribute__((visibility(\"default\")))" \
+               -I$(GODOT_HEADERS) -I$(HIDAPI_DIR)/hidapi \
+               -I/usr/include/libusb-1.0
+LINUX_LDFLAGS  = -shared -lasound -lusb-1.0 -lpthread
+LINUX_TARGET   = $(BUILD_DIR)/libds5_native.so
+
+linux: $(BUILD_DIR)
+	$(LINUX_CC) $(LINUX_CFLAGS) $(LINUX_SRCS) -o $(LINUX_TARGET) $(LINUX_LDFLAGS)
+	@echo "=== Linux .so built: $(LINUX_TARGET) ==="
 
 # ---- Directories ----
 $(BUILD_DIR):

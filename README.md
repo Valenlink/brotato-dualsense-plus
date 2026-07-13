@@ -2,9 +2,10 @@
 
 [![ModLoader](https://img.shields.io/badge/ModLoader-6.2.0-blue)](https://github.com/GodotModding/mod-loader)
 [![Brotato](https://img.shields.io/badge/Brotato-1.1.15.4-green)](https://store.steampowered.com/app/1942280/Brotato/)
-[![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)]()
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)]()
 
 为 Brotato 添加 PS5 DualSense 手柄的 **音效联动震动**、**自适应灯条**和 **手柄扬声器音效**支持。
+在设置页新增独立配置 tab，支持中文和英文。
 
 ## 功能
 
@@ -44,7 +45,7 @@
 3. 将 zip 放入 Brotato 的 `mods` 目录
 4. 启动游戏
 
-> **注意：** 仅支持 Windows。需通过 USB 连接 PS5 DualSense 手柄（蓝牙不支持扬声器）。
+> **注意：** 支持 Windows / macOS / Linux。需通过 USB 连接 PS5 DualSense 手柄（蓝牙不支持扬声器）。
 
 ## 项目结构
 
@@ -82,11 +83,13 @@
 
 ## 开发
 
-### 编译 GDNative (仅 Windows)
+### 编译 GDNative
 
 ```bash
 cd gdnative
 make windows
+make macos
+make linux
 ```
 
 ### 打包部署
@@ -95,18 +98,13 @@ make windows
 bash deploy.sh
 ```
 
-### 本地开发（macOS）
-
-```bash
-cd gdnative
-make macos
-```
+Linux 版现在也支持扬声器音效，底层走 ALSA；Windows 版继续使用 waveOut。
 
 ## 技术要点
 
 - **采样率重采样**：Godot Mix Rate → 48kHz（DualSense 扬声器原生采样率）
 - **HID 灯条控制**：通过 hidapi 发送 63 字节 USB Output Report
-- **waveOut 流式播放**：16 个缓冲区直排播放，无 ring buffer
+- **waveOut / ALSA 流式播放**：Windows 走 waveOut，Linux 走 ALSA，都是直排播放
 - **AudioEffectCapture**：挂载到游戏 "Sound" 音频总线，引擎自动混音
 - **脚本扩展**：通过 ModLoader 的 `install_script_extension` 钩住游戏脚本
 

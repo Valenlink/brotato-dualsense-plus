@@ -1,8 +1,8 @@
 {
   "name": "DualSensePlus",
   "namespace": "wangerry",
-  "version_number": "1.0.0",
-  "description": "PS5 DualSense震动、自适应灯条和手柄扬声器音效支持",
+  "version_number": "1.2.0",
+  "description": "Brotato 手柄震动、灯条、扬声器和内置配置页 / controller vibration, lightbar, speaker support, and built-in config page.",
   "website_url": "https://github.com/wangerry/brotato-dualsense-plus",
   "dependencies": [],
   "extra": {
@@ -14,7 +14,7 @@
         "Audio",
         "Controller"
       ],
-      "description_rich": "为PS5 DualSense手柄添加音效联动震动、自适应灯条和手柄扬声器音效。12种震动模式覆盖60+游戏音效，支持近战/远程/火焰分类震动。灯条支持HP颜色渐变、心跳脉冲、呼吸灯、效果叠加和水熊虫检测。",
+      "description_rich": "为 PS5 DualSense、Steam Deck、Xbox 和通用手柄添加音效联动震动 / Adds sound-reactive vibration for PS5 DualSense, Steam Deck, Xbox, and generic controllers. 支持本地多人按玩家分配震动 / Includes per-player vibration routing in local co-op. 提供菜单、商店、战斗总强度，以及近战、远程、火焰、爆炸、受伤、落地、通知的分类强度 / Separate strength controls for menu, shop, battle, and battle sub-types for melee, ranged, fire, explosion, damage, landing, and notifications. 自带中英文双语配置页，无需依赖第三方 Mod Options / Includes a built-in Chinese/English config page, no third-party Mod Options required. DualSense 额外支持自适应灯条和手柄扬声器音效 / DualSense also gets adaptive lightbar and speaker audio.",
       "optional_dependencies": [],
       "load_before": [],
       "incompatibilities": [],
@@ -24,7 +24,157 @@
       "compatible_mod_loader_version": [
         "6.2.0"
       ],
-      "config_schema": {}
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "enable_vibration": {
+            "type": "boolean",
+            "title": "启用震动 / Enable vibration",
+            "description": "关闭或开启所有手柄震动 / Turn all controller vibration on or off.",
+            "default": true
+          },
+          "overall_strength": {
+            "type": "number",
+            "title": "全局强度 / Overall strength",
+            "description": "缩放这个 Mod 的所有震动效果 / Scales every vibration effect in the mod.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 1.0
+          },
+          "menu_strength": {
+            "type": "number",
+            "title": "菜单强度 / Menu strength",
+            "description": "按钮点击、菜单导航等轻反馈 / Button taps and menu navigation feedback.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 0.8
+          },
+          "shop_strength": {
+            "type": "number",
+            "title": "商店强度 / Shop strength",
+            "description": "购买、刷新、Ban 等商店操作反馈 / Buy, reroll, and ban feedback.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 0.9
+          },
+          "battle_strength": {
+            "type": "number",
+            "title": "战斗强度 / Battle strength",
+            "description": "战斗里所有震动的基础强度 / Base strength for all battle vibrations.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 1.0
+          },
+          "battle_melee_strength": {
+            "type": "number",
+            "title": "近战冲击 / Melee hits",
+            "description": "挥刀、近距离打击这类反馈 / Weapon swings and close-range impact feedback.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 0.9
+          },
+          "battle_ranged_strength": {
+            "type": "number",
+            "title": "远程射击 / Ranged shots",
+            "description": "枪声、连射等远程开火反馈 / Gunshots, bursts, and other ranged fire feedback.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 0.8
+          },
+          "battle_fire_strength": {
+            "type": "number",
+            "title": "火焰灼烧 / Fire and burn",
+            "description": "火焰、灼烧、持续伤害反馈 / Flame, burn, and damage-over-time feedback.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 0.7
+          },
+          "battle_explosion_strength": {
+            "type": "number",
+            "title": "爆炸冲击 / Explosions",
+            "description": "爆炸和重击反馈 / Explosion and big-hit feedback.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 1.0
+          },
+          "battle_damage_strength": {
+            "type": "number",
+            "title": "受伤反馈 / Damage taken",
+            "description": "角色真的挨打时的反馈 / Feedback when your player actually gets hit.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 1.0
+          },
+          "battle_landing_strength": {
+            "type": "number",
+            "title": "落地反馈 / Landings",
+            "description": "跳伞和下水落地反馈 / Parachute and swim landing feedback.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 1.0
+          },
+          "battle_notification_strength": {
+            "type": "number",
+            "title": "提示通知 / Notifications",
+            "description": "拾取、提示等小反馈 / Small non-combat feedback such as item pickups and alerts.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 0.6
+          },
+          "steamdeck_strength": {
+            "type": "number",
+            "title": "Steam Deck 强度 / Steam Deck strength",
+            "description": "把 Steam Deck 偏弱的震动补强到更接近其它手柄 / Boosts weak Steam Deck vibration so it feels closer to other pads.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 1.8
+          },
+          "dualsense_strength": {
+            "type": "number",
+            "title": "DualSense / PlayStation 强度 / DualSense / PlayStation strength",
+            "description": "DualSense 和 PlayStation 手柄的震动倍率 / Vibration strength multiplier for DualSense and PlayStation controllers.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 1.0
+          },
+          "xbox_strength": {
+            "type": "number",
+            "title": "Xbox 强度 / Xbox strength",
+            "description": "Xbox 手柄的震动倍率 / Vibration strength multiplier for Xbox controllers.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 1.1
+          },
+          "generic_strength": {
+            "type": "number",
+            "title": "通用手柄强度 / Generic strength",
+            "description": "其它手柄的兜底倍率 / Fallback multiplier for other controllers.",
+            "minimum": 0.0,
+            "maximum": 3.0,
+            "default": 1.0
+          },
+          "speaker_enabled": {
+            "type": "boolean",
+            "title": "启用手柄扬声器 / Enable speaker audio",
+            "description": "把支持的游戏音频送到 DualSense 扬声器 / Send supported game audio to the DualSense speaker.",
+            "default": true
+          },
+          "speaker_volume": {
+            "type": "number",
+            "title": "扬声器音量 / Speaker volume",
+            "description": "DualSense 扬声器输出音量 / DualSense speaker output volume.",
+            "minimum": 0.0,
+            "maximum": 1.0,
+            "default": 0.15
+          },
+          "lightbar_enabled": {
+            "type": "boolean",
+            "title": "启用灯条 / Enable lightbar",
+            "description": "控制 DualSense 自适应灯条 / Control the DualSense adaptive lightbar.",
+            "default": true
+          }
+        }
+      }
     }
   }
 }

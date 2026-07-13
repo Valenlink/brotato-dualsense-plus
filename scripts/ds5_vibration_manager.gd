@@ -227,6 +227,20 @@ var SOUND_VIBRATION_MAP = {
 var _vibration_enabled = true
 
 var _intensity_mult = 1.0
+var _menu_intensity_mult = 0.8
+var _shop_intensity_mult = 0.9
+var _battle_intensity_mult = 1.0
+var _battle_weapon_melee_mult = 0.9
+var _battle_weapon_ranged_mult = 0.8
+var _battle_fire_mult = 0.7
+var _battle_explosion_mult = 1.0
+var _battle_player_damage_mult = 1.0
+var _battle_landing_mult = 1.0
+var _battle_notification_mult = 0.6
+var _controller_steamdeck_mult = 1.8
+var _controller_dualsense_mult = 1.0
+var _controller_xbox_mult = 1.1
+var _controller_generic_mult = 1.0
 
 var _speaker_enabled = true
 
@@ -259,23 +273,35 @@ var _spkr_retry_count = 0
 var _spkr_retry_max = 60
 var _capture = null
 
+const CONTEXT_MENU = "menu"
+const CONTEXT_SHOP = "shop"
+const CONTEXT_BATTLE = "battle"
+const DETAIL_DEFAULT = "default"
+const DETAIL_MELEE = "melee"
+const DETAIL_RANGED = "ranged"
+const DETAIL_FIRE = "fire"
+const DETAIL_EXPLOSION = "explosion"
+const DETAIL_PLAYER_DAMAGE = "player_damage"
+const DETAIL_LANDING = "landing"
+const DETAIL_NOTIFICATION = "notification"
+
 
 func _ready():
 	pause_mode = Node.PAUSE_MODE_PROCESS
 
 	var mod_data = ModLoaderMod.get_mod_data("wangerry-DualSensePlus")
-	if mod_data != null and mod_data.manifest != null:
-		var config = mod_data.manifest.get_config()
+	if mod_data != null and mod_data.current_config != null:
+		var config = mod_data.current_config.data
 		if config != null:
-			_vibration_enabled = config.get("vibration_enabled") if config.get("vibration_enabled") != null else true
-			_intensity_mult = config.get("vibration_intensity") if config.get("vibration_intensity") != null else 1.0
+			_apply_config(config)
 
 	# Start-up vibration
 	var joypads = Input.get_connected_joypads()
 	if not joypads.empty():
 		for device_id in joypads:
-			Input.start_joy_vibration(device_id, 0.4, 0.6, 0.15)
-			_record_vibration_time(device_id, 0.6)
+			var controller_mult = _get_controller_intensity_mult(device_id)
+			Input.start_joy_vibration(device_id, clamp(0.4 * controller_mult, 0.0, 1.0), clamp(0.6 * controller_mult, 0.0, 1.0), 0.15)
+			_record_vibration_time(device_id, 0.6 * controller_mult)
 
 	# Setup AudioEffectCapture on "Sound" bus
 	_setup_capture()
@@ -283,6 +309,54 @@ func _ready():
 	# Early diagnostic: try loading native DLL now (not just in _process)
 	# so any loading errors show up immediately in the log
 	call_deferred("_diag_check_native")
+
+
+func _apply_config(config: Dictionary) -> void:
+	_vibration_enabled = bool(_config_value_multi(config, ["enable_vibration", "vibration_enabled"], true))
+	_intensity_mult = float(_config_value_multi(config, ["overall_strength", "vibration_intensity"], 1.0))
+	_menu_intensity_mult = float(_config_value_multi(config, ["menu_strength", "vibration_menu_intensity"], 0.8))
+	_shop_intensity_mult = float(_config_value_multi(config, ["shop_strength", "vibration_shop_intensity"], 0.9))
+	_battle_intensity_mult = float(_config_value_multi(config, ["battle_strength", "vibration_battle_intensity"], 1.0))
+	_battle_weapon_melee_mult = float(_config_value_multi(config, ["battle_melee_strength", "vibration_battle_melee_intensity"], 0.9))
+	_battle_weapon_ranged_mult = float(_config_value_multi(config, ["battle_ranged_strength", "vibration_battle_ranged_intensity"], 0.8))
+	_battle_fire_mult = float(_config_value_multi(config, ["battle_fire_strength", "vibration_battle_fire_intensity"], 0.7))
+	_battle_explosion_mult = float(_config_value_multi(config, ["battle_explosion_strength", "vibration_battle_explosion_intensity"], 1.0))
+	_battle_player_damage_mult = float(_config_value_multi(config, ["battle_damage_strength", "vibration_battle_player_damage_intensity"], 1.0))
+	_battle_landing_mult = float(_config_value_multi(config, ["battle_landing_strength", "vibration_battle_landing_intensity"], 1.0))
+	_battle_notification_mult = float(_config_value_multi(config, ["battle_notification_strength", "vibration_battle_notification_intensity"], 0.6))
+	_controller_steamdeck_mult = float(_config_value_multi(config, ["steamdeck_strength", "controller_steamdeck_intensity"], 1.8))
+	_controller_dualsense_mult = float(_config_value_multi(config, ["dualsense_strength", "controller_dualsense_intensity"], 1.0))
+	_controller_xbox_mult = float(_config_value_multi(config, ["xbox_strength", "controller_xbox_intensity"], 1.1))
+	_controller_generic_mult = float(_config_value_multi(config, ["generic_strength", "controller_generic_intensity"], 1.0))
+	_speaker_enabled = bool(_config_value(config, "speaker_enabled", true))
+	_speaker_volume = float(_config_value(config, "speaker_volume", 0.15))
+	_lightbar_enabled = bool(_config_value(config, "lightbar_enabled", true))
+
+
+func reload_config_from_mod_loader() -> void:
+	var mod_data = ModLoaderMod.get_mod_data("wangerry-DualSensePlus")
+	if mod_data == null or mod_data.current_config == null:
+		return
+	_apply_config(mod_data.current_config.data)
+
+
+func apply_config_data(config: Dictionary) -> void:
+	if config == null:
+		return
+	_apply_config(config)
+
+
+func _config_value(config: Dictionary, key: String, fallback):
+	if config.has(key) and config[key] != null:
+		return config[key]
+	return fallback
+
+
+func _config_value_multi(config: Dictionary, keys: Array, fallback):
+	for key in keys:
+		if config.has(key) and config[key] != null:
+			return config[key]
+	return fallback
 
 
 func _diag_check_native():
@@ -374,23 +448,27 @@ func trigger_vibration_by_sound(sound_path: String, is_2d: bool, position = null
 	var cfg = _match_sound_path(sound_path)
 	if cfg == null:
 		return
-	var joypads = Input.get_connected_joypads()
+	var context = _get_sound_context(sound_path, cfg)
+	var detail = _get_sound_detail(sound_path, cfg)
+	var joypads = _get_target_joypads(context, is_2d, position)
 	if joypads.empty():
 		return
 	
 	# Check if this is a sequence pattern
 	if SEQUENCE_DEFS.has(cfg.pattern):
-		_trigger_sequence(cfg.pattern, cfg.mult, joypads)
+		_trigger_sequence(cfg.pattern, cfg.mult, joypads, context, detail)
 		return
 	
 	for device_id in joypads:
-		var w = clamp(PATTERN_DEFS[cfg.pattern].weak * cfg.mult * _intensity_mult, 0.0, 1.0)
-		var s = clamp(PATTERN_DEFS[cfg.pattern].strong * cfg.mult * _intensity_mult, 0.0, 1.0)
+		var mult = _get_total_intensity_mult(context, detail, device_id)
+		var w = clamp(PATTERN_DEFS[cfg.pattern].weak * cfg.mult * mult, 0.0, 1.0)
+		var s = clamp(PATTERN_DEFS[cfg.pattern].strong * cfg.mult * mult, 0.0, 1.0)
 		var d = PATTERN_DEFS[cfg.pattern].duration
 		if _is_on_cooldown(device_id, s):
 			continue
 		if is_2d and position != null and typeof(position) == TYPE_VECTOR2:
-			var st = _compute_stereo(position, w, s); w = st.w; s = st.s
+			var player_index = _get_player_index_for_physical_joypad(device_id)
+			var st = _compute_stereo(position, w, s, player_index); w = st.w; s = st.s
 		if w < 0.02 and s < 0.02:
 			continue
 		Input.start_joy_vibration(device_id, w, s, d)
@@ -399,9 +477,219 @@ func trigger_vibration_by_sound(sound_path: String, is_2d: bool, position = null
 			_trigger_rhythmic(device_id, w, s)
 		if "end_wave" in sound_path.to_lower():
 			lightbar_reset(0)
-func _compute_stereo(pos: Vector2, bw: float, bs: float):
 
-	var pp = _get_player_pos()
+
+func _get_sound_context(sound_path: String, cfg: Dictionary) -> String:
+	var lower = sound_path.to_lower()
+	if _is_shop_scene() or "buy" in lower or "cant_buy" in lower or "diceroll" in lower or "ban_item" in lower or "inventory_element" in lower:
+		return CONTEXT_SHOP
+	if cfg.pattern == Pattern.MENU_TICK or "button_" in lower or "menu" in lower:
+		return CONTEXT_MENU
+	return CONTEXT_BATTLE
+
+
+func _get_sound_detail(sound_path: String, cfg: Dictionary) -> String:
+	var lower = sound_path.to_lower()
+	if cfg.pattern == Pattern.BURST_FIRE:
+		return DETAIL_RANGED
+	if cfg.pattern == Pattern.FLAME or "fire" in lower or "flame" in lower or "burn" in lower:
+		return DETAIL_FIRE
+	if cfg.pattern == Pattern.EXPLOSION or "explosion" in lower or "landmine" in lower:
+		return DETAIL_EXPLOSION
+	if cfg.pattern == Pattern.PARACHUTE_LANDING or cfg.pattern == Pattern.SWIM_LANDING:
+		return DETAIL_LANDING
+	if cfg.pattern == Pattern.NOTIFICATION or cfg.pattern == Pattern.MENU_TICK:
+		return DETAIL_NOTIFICATION
+	if "whoosh" in lower or "knife" in lower or "punch" in lower or "bonk" in lower:
+		return DETAIL_MELEE
+	return DETAIL_DEFAULT
+
+
+func _is_shop_scene() -> bool:
+	var tree = get_tree()
+	if tree == null or tree.current_scene == null:
+		return false
+	var scene_name = tree.current_scene.name.to_lower()
+	var scene_path = tree.current_scene.filename.to_lower() if tree.current_scene.filename != null else ""
+	return "shop" in scene_name or "shop" in scene_path
+
+
+func _get_total_intensity_mult(context: String, detail: String, device_id: int) -> float:
+	return _intensity_mult * _get_context_intensity_mult(context) * _get_detail_intensity_mult(context, detail) * _get_controller_intensity_mult(device_id)
+
+
+func _get_context_intensity_mult(context: String) -> float:
+	if context == CONTEXT_MENU:
+		return _menu_intensity_mult
+	if context == CONTEXT_SHOP:
+		return _shop_intensity_mult
+	if context == CONTEXT_BATTLE:
+		return _battle_intensity_mult
+	return 1.0
+
+
+func _get_detail_intensity_mult(context: String, detail: String) -> float:
+	if context != CONTEXT_BATTLE:
+		return 1.0
+	if detail == DETAIL_MELEE:
+		return _battle_weapon_melee_mult
+	if detail == DETAIL_RANGED:
+		return _battle_weapon_ranged_mult
+	if detail == DETAIL_FIRE:
+		return _battle_fire_mult
+	if detail == DETAIL_EXPLOSION:
+		return _battle_explosion_mult
+	if detail == DETAIL_PLAYER_DAMAGE:
+		return _battle_player_damage_mult
+	if detail == DETAIL_LANDING:
+		return _battle_landing_mult
+	if detail == DETAIL_NOTIFICATION:
+		return _battle_notification_mult
+	return 1.0
+
+
+func _get_controller_intensity_mult(device_id: int) -> float:
+	var joy_name = Input.get_joy_name(device_id).to_lower()
+	if "steam" in joy_name and "deck" in joy_name:
+		return _controller_steamdeck_mult
+	if "dualsense" in joy_name or "ps5" in joy_name or "playstation" in joy_name or "ps4" in joy_name:
+		return _controller_dualsense_mult
+	if "xbox" in joy_name or "xinput" in joy_name:
+		return _controller_xbox_mult
+	return _controller_generic_mult
+
+
+func _get_target_joypads(context: String, is_2d: bool, position) -> Array:
+	if context == CONTEXT_BATTLE and is_2d and position != null and typeof(position) == TYPE_VECTOR2:
+		var nearest_player = _get_nearest_player_index(position)
+		if nearest_player >= 0:
+			return _get_joypads_for_player(nearest_player)
+	if context == CONTEXT_MENU or context == CONTEXT_SHOP:
+		var active_player = _get_active_ui_player_index()
+		if active_player >= 0:
+			var active_joypads = _get_joypads_for_player(active_player)
+			if not active_joypads.empty():
+				return active_joypads
+		var first_player = _get_first_gamepad_player_index()
+		if first_player >= 0:
+			return _get_joypads_for_player(first_player)
+	if context == CONTEXT_BATTLE:
+		var battle_player = _get_active_ui_player_index()
+		if battle_player < 0:
+			battle_player = _get_first_gamepad_player_index()
+		if battle_player >= 0:
+			var battle_joypads = _get_joypads_for_player(battle_player)
+			if not battle_joypads.empty():
+				return battle_joypads
+	return _get_all_player_joypads()
+
+
+func _get_all_player_joypads() -> Array:
+	var result = []
+	if has_node("/root/CoopService") and CoopService.connected_players.size() > 0:
+		for player_index in range(CoopService.connected_players.size()):
+			for device_id in _get_joypads_for_player(player_index):
+				if not result.has(device_id):
+					result.append(device_id)
+	if result.empty():
+		result = Input.get_connected_joypads()
+	return result
+
+
+func _get_joypads_for_player(player_index: int) -> Array:
+	var device_id = _get_physical_joypad_for_player(player_index)
+	if device_id < 0:
+		return []
+	return [device_id]
+
+
+func _get_physical_joypad_for_player(player_index: int) -> int:
+	if not has_node("/root/CoopService"):
+		return player_index if Input.get_connected_joypads().has(player_index) else -1
+	var remapped = CoopService.get_remapped_player_device(player_index)
+	return _remapped_to_physical_joypad(remapped)
+
+
+func _remapped_to_physical_joypad(remapped: int) -> int:
+	if not has_node("/root/CoopService"):
+		return remapped if Input.get_connected_joypads().has(remapped) else -1
+	if remapped == CoopService.GAMEPAD_REMAPPED_DEVICE_ID:
+		return 0 if Input.get_connected_joypads().has(0) else -1
+	if remapped == CoopService.KEYBOARD_REMAPPED_DEVICE_ID:
+		return -1
+	if remapped >= CoopService.FIRST_DEBUG_DEVICE_ID:
+		return -1
+	return remapped if Input.get_connected_joypads().has(remapped) else -1
+
+
+func _get_player_index_for_physical_joypad(device_id: int) -> int:
+	if not has_node("/root/CoopService"):
+		return -1
+	for player_index in range(CoopService.connected_players.size()):
+		if _get_physical_joypad_for_player(player_index) == device_id:
+			return player_index
+	return -1
+
+
+func _get_nearest_player_index(pos: Vector2) -> int:
+	var tree = get_tree()
+	if tree == null:
+		return -1
+	var players = tree.get_nodes_in_group("player")
+	var best_player = -1
+	var best_dist = 999999999.0
+	for player in players:
+		if not is_instance_valid(player):
+			continue
+		var dist = player.global_position.distance_to(pos)
+		if dist < best_dist:
+			best_dist = dist
+			var candidate_index = player.get("player_index")
+			best_player = int(candidate_index) if candidate_index != null else -1
+	if best_dist > 650.0:
+		return -1
+	return best_player
+
+
+func _get_active_ui_player_index() -> int:
+	var tree = get_tree()
+	if tree == null or tree.current_scene == null:
+		return -1
+	for player_index in range(4):
+		var focus_emulator = tree.current_scene.get_node_or_null("FocusEmulator" + str(player_index + 1))
+		if focus_emulator != null and focus_emulator.get("_device") != null and focus_emulator.get("focused_control") != null:
+			var device = int(focus_emulator.get("_device"))
+			if device >= 0 and _remapped_to_physical_joypad(device) >= 0:
+				return player_index
+	var single_focus = tree.current_scene.get_node_or_null("FocusEmulator")
+	if single_focus != null and single_focus.get("_device") != null:
+		var single_device = int(single_focus.get("_device"))
+		if single_device >= 0:
+			return _get_player_index_for_remapped_device(single_device)
+	return -1
+
+
+func _get_player_index_for_remapped_device(remapped: int) -> int:
+	if not has_node("/root/CoopService"):
+		return -1
+	for player_index in range(CoopService.connected_players.size()):
+		if int(CoopService.connected_players[player_index][0]) == remapped:
+			return player_index
+	return -1
+
+
+func _get_first_gamepad_player_index() -> int:
+	if not has_node("/root/CoopService"):
+		return 0 if not Input.get_connected_joypads().empty() else -1
+	for player_index in range(CoopService.connected_players.size()):
+		if _get_physical_joypad_for_player(player_index) >= 0:
+			return player_index
+	return -1
+
+
+func _compute_stereo(pos: Vector2, bw: float, bs: float, player_index: int = -1):
+
+	var pp = _get_player_pos(player_index)
 
 	if pp == null:
 
@@ -423,13 +711,18 @@ func _compute_stereo(pos: Vector2, bw: float, bs: float):
 
 
 
-func _get_player_pos():
+func _get_player_pos(player_index: int = -1):
 
 	var tree = get_tree()
 
 	if tree == null: return null
 
 	var players = tree.get_nodes_in_group("player")
+
+	if player_index >= 0:
+		for player in players:
+			if is_instance_valid(player) and player.get("player_index") != null and int(player.player_index) == player_index:
+				return player.global_position
 
 	if players.size() > 0: return players[0].global_position
 
@@ -480,7 +773,7 @@ func _on_rhythmic_tick(timer: Timer, device_id: int, w: float, s: float, remaini
 	else: timer.disconnect("timeout", self, "_on_rhythmic_tick"); timer.connect("timeout", self, "_on_rhythmic_tick", [timer, device_id, w, s, n])
 
 
-func _trigger_sequence(pattern: int, mult: float, joypads: Array):
+func _trigger_sequence(pattern: int, mult: float, joypads: Array, context: String = CONTEXT_BATTLE, detail: String = DETAIL_DEFAULT):
 	if not SEQUENCE_DEFS.has(pattern):
 		return
 	var stages = SEQUENCE_DEFS[pattern]
@@ -489,17 +782,18 @@ func _trigger_sequence(pattern: int, mult: float, joypads: Array):
 		t.one_shot = true
 		t.wait_time = stage.delay
 		add_child(t)
-		t.connect("timeout", self, "_on_sequence_stage", [t, stage, mult, joypads])
+		t.connect("timeout", self, "_on_sequence_stage", [t, stage, mult, joypads, context, detail])
 		t.start()
 
 
-func _on_sequence_stage(timer: Timer, stage: Dictionary, mult: float, joypads: Array):
+func _on_sequence_stage(timer: Timer, stage: Dictionary, mult: float, joypads: Array, context: String, detail: String):
 	timer.queue_free()
 	if not _vibration_enabled:
 		return
 	for device_id in joypads:
-		var w = clamp(stage.weak * mult * _intensity_mult, 0.0, 1.0)
-		var s = clamp(stage.strong * mult * _intensity_mult, 0.0, 1.0)
+		var total_mult = _get_total_intensity_mult(context, detail, device_id)
+		var w = clamp(stage.weak * mult * total_mult, 0.0, 1.0)
+		var s = clamp(stage.strong * mult * total_mult, 0.0, 1.0)
 		if w < 0.02 and s < 0.02:
 			continue
 		Input.start_joy_vibration(device_id, w, s, stage.duration)
@@ -607,23 +901,28 @@ func _get_native():
 	_native_tried = true
 
 	var tmp_dir = OS.get_user_data_dir().plus_file("ds5_tmp")
-	var dll_path = tmp_dir.plus_file("libds5_native.dll")
+	var native_file_name = _get_native_library_file_name()
+	var native_entry_name = _get_native_entry_name()
+	if native_file_name == "" or native_entry_name == "":
+		ModLoaderLog.error("[DS5] Native speaker/lightbar library is not supported on this platform.", LOG_NAME)
+		return null
+	var native_path = tmp_dir.plus_file(native_file_name)
 	var gdnlib_path = tmp_dir.plus_file("ds5_native.gdnlib")
 	var gdns_path = tmp_dir.plus_file("ds5_native.gdns")
 
-	dll_path = dll_path.replace("\\", "/")
+	native_path = native_path.replace("\\", "/")
 	gdnlib_path = gdnlib_path.replace("\\", "/")
 	gdns_path = gdns_path.replace("\\", "/")
 
 	var f = File.new()
-	var need_copy = not f.file_exists(dll_path)
+	var need_copy = not f.file_exists(native_path)
 	var need_gdnlib = not f.file_exists(gdnlib_path)
 	var need_gdns = not f.file_exists(gdns_path)
 
 	if need_copy or need_gdnlib or need_gdns:
-		var vfs_dll = "res://mods-unpacked/" + MOD_DIR + "/gdnative/build/libds5_native.dll"
-		if not f.file_exists(vfs_dll):
-			ModLoaderLog.error("[DS5] DLL not found in mod: " + vfs_dll, LOG_NAME)
+		var vfs_native = "res://mods-unpacked/" + MOD_DIR + "/gdnative/build/" + native_file_name
+		if not f.file_exists(vfs_native):
+			ModLoaderLog.error("[DS5] Native library not found in mod: " + vfs_native, LOG_NAME)
 			return null
 
 		var dir = Directory.new()
@@ -632,13 +931,13 @@ func _get_native():
 
 		if need_copy:
 			var src = File.new()
-			src.open(vfs_dll, File.READ)
+			src.open(vfs_native, File.READ)
 			var dst = File.new()
-			dst.open(dll_path, File.WRITE)
+			dst.open(native_path, File.WRITE)
 			dst.store_buffer(src.get_buffer(src.get_len()))
 			src.close()
 			dst.close()
-			ModLoaderLog.info("[DS5] DLL copied to: " + dll_path, LOG_NAME)
+			ModLoaderLog.info("[DS5] Native library copied to: " + native_path, LOG_NAME)
 
 		# Always regenerate .gdnlib to ensure path is correct
 		var gdnlib = File.new()
@@ -646,10 +945,10 @@ func _get_native():
 		gdnlib.store_line("[gd_resource type=\"GDNativeLibrary\" load_steps=2 format=2]")
 		gdnlib.store_line("")
 		gdnlib.store_line("[entry]")
-		gdnlib.store_line("Windows.64=\"" + dll_path + "\"")
+		gdnlib.store_line(native_entry_name + "=\"" + native_path + "\"")
 		gdnlib.store_line("")
 		gdnlib.store_line("[dependencies]")
-		gdnlib.store_line("Windows.64=[  ]")
+		gdnlib.store_line(native_entry_name + "=[  ]")
 		gdnlib.close()
 
 		# Always regenerate .gdns to ensure gdnlib path is correct
@@ -666,13 +965,13 @@ func _get_native():
 		gdns.close()
 		ModLoaderLog.info("[DS5] GDNative config regenerated in: " + tmp_dir, LOG_NAME)
 
-	if not f.file_exists(dll_path):
-		ModLoaderLog.error("[DS5] DLL not found at: " + dll_path, LOG_NAME)
+	if not f.file_exists(native_path):
+		ModLoaderLog.error("[DS5] Native library not found at: " + native_path, LOG_NAME)
 		return null
 
 	var s = load(gdns_path)
 	if s == null:
-		ModLoaderLog.error("[DS5] Failed to load GDNative script: " + gdns_path + " — DLL may be missing dependencies (hidapi.dll?) or corrupt", LOG_NAME)
+		ModLoaderLog.error("[DS5] Failed to load GDNative script: " + gdns_path + " — native library may be missing dependencies or corrupt", LOG_NAME)
 		return null
 
 	_ds5_native = Reference.new()
@@ -680,11 +979,35 @@ func _get_native():
 
 	if _ds5_native.has_method("ds5_set_lightbar"):
 		_native_ok = true
-		ModLoaderLog.info("[DS5] Native DLL loaded successfully, methods verified", LOG_NAME)
+		ModLoaderLog.info("[DS5] Native library loaded successfully, methods verified", LOG_NAME)
 	else:
-		ModLoaderLog.error("[DS5] Native DLL loaded but GDNative methods NOT registered! Library init may have crashed (hid_init?). Lightbar and speaker will not work.", LOG_NAME)
+		ModLoaderLog.error("[DS5] Native library loaded but GDNative methods NOT registered! Library init may have crashed (hid_init?). Lightbar and speaker will not work.", LOG_NAME)
 
 	return _ds5_native
+
+
+func _get_native_library_file_name() -> String:
+	match OS.get_name():
+		"Windows":
+			return "libds5_native.dll"
+		"OSX":
+			return "libds5_native.dylib"
+		"X11":
+			return "libds5_native.so"
+		_:
+			return ""
+
+
+func _get_native_entry_name() -> String:
+	match OS.get_name():
+		"Windows":
+			return "Windows.64"
+		"OSX":
+			return "OSX.64"
+		"X11":
+			return "X11.64"
+		_:
+			return ""
 
 
 
@@ -698,7 +1021,7 @@ func _set_lightbar(device_id: int, r: float, g: float, b: float):
 
 
 
-func trigger_vibration(pattern: int, device_id: int = 0, mult: float = 1.0):
+func trigger_vibration(pattern: int, player_index: int = 0, mult: float = 1.0, detail: String = DETAIL_PLAYER_DAMAGE):
 
 	if not _vibration_enabled: return
 
@@ -706,15 +1029,21 @@ func trigger_vibration(pattern: int, device_id: int = 0, mult: float = 1.0):
 
 	if d == null: return
 
-	if _is_on_cooldown(device_id, d.strong * mult): return
+	var joypads = _get_joypads_for_player(player_index)
+	if joypads.empty():
+		return
 
-	var w = clamp(d.weak * mult * _intensity_mult, 0.0, 1.0)
+	for device_id in joypads:
+		var total_mult = _get_total_intensity_mult(CONTEXT_BATTLE, detail, device_id)
+		if _is_on_cooldown(device_id, d.strong * mult * total_mult): continue
 
-	var s = clamp(d.strong * mult * _intensity_mult, 0.0, 1.0)
+		var w = clamp(d.weak * mult * total_mult, 0.0, 1.0)
 
-	Input.start_joy_vibration(device_id, w, s, d.duration)
+		var s = clamp(d.strong * mult * total_mult, 0.0, 1.0)
 
-	_record_vibration_time(device_id, s)
+		Input.start_joy_vibration(device_id, w, s, d.duration)
+
+		_record_vibration_time(device_id, s)
 
 
 
@@ -728,10 +1057,8 @@ func stop_all_vibration():
 func trigger_parachute_landing(player_index: int = 0):
 	if not _vibration_enabled:
 		return
-	var joypads = Input.get_connected_joypads()
+	var joypads = _get_joypads_for_player(player_index)
 	if joypads.empty():
 		return
 	ModLoaderLog.info("[DS5-VIB] Parachute landing sequence", LOG_NAME)
-	_trigger_sequence(Pattern.PARACHUTE_LANDING, 1.0, joypads)
-
-
+	_trigger_sequence(Pattern.PARACHUTE_LANDING, 1.0, joypads, CONTEXT_BATTLE, DETAIL_LANDING)
