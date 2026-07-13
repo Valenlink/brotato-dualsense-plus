@@ -935,55 +935,60 @@ func _get_native():
 	gdns_path = gdns_path.replace("\\", "/")
 
 	var f = File.new()
-	var need_copy = not f.file_exists(native_path)
-	var need_gdnlib = not f.file_exists(gdnlib_path)
-	var need_gdns = not f.file_exists(gdns_path)
+	var vfs_native = "res://mods-unpacked/" + MOD_DIR + "/gdnative/build/" + native_file_name
+	if not f.file_exists(vfs_native):
+		ModLoaderLog.error("[DS5] Native library not found in mod: " + vfs_native, LOG_NAME)
+		return null
 
-	if need_copy or need_gdnlib or need_gdns:
-		var vfs_native = "res://mods-unpacked/" + MOD_DIR + "/gdnative/build/" + native_file_name
-		if not f.file_exists(vfs_native):
-			ModLoaderLog.error("[DS5] Native library not found in mod: " + vfs_native, LOG_NAME)
-			return null
+	var dir = Directory.new()
+	if not dir.dir_exists(tmp_dir) and dir.make_dir_recursive(tmp_dir) != OK:
+		ModLoaderLog.error("[DS5] Failed to create native cache directory: " + tmp_dir, LOG_NAME)
+		return null
 
-		var dir = Directory.new()
-		if not dir.dir_exists(tmp_dir):
-			dir.make_dir_recursive(tmp_dir)
+	# Refresh on every process start so a Mod update can never reuse an older DLL.
+	var src = File.new()
+	if src.open(vfs_native, File.READ) != OK:
+		ModLoaderLog.error("[DS5] Failed to open packaged native library: " + vfs_native, LOG_NAME)
+		return null
+	var native_bytes = src.get_buffer(src.get_len())
+	src.close()
+	var dst = File.new()
+	if dst.open(native_path, File.WRITE) != OK:
+		ModLoaderLog.error("[DS5] Failed to refresh native library cache: " + native_path, LOG_NAME)
+		return null
+	dst.store_buffer(native_bytes)
+	dst.close()
+	ModLoaderLog.info("[DS5] Native library cache refreshed: " + native_path, LOG_NAME)
 
-		if need_copy:
-			var src = File.new()
-			src.open(vfs_native, File.READ)
-			var dst = File.new()
-			dst.open(native_path, File.WRITE)
-			dst.store_buffer(src.get_buffer(src.get_len()))
-			src.close()
-			dst.close()
-			ModLoaderLog.info("[DS5] Native library copied to: " + native_path, LOG_NAME)
+	# Always regenerate .gdnlib to ensure path is correct
+	var gdnlib = File.new()
+	if gdnlib.open(gdnlib_path, File.WRITE) != OK:
+		ModLoaderLog.error("[DS5] Failed to write GDNative library config: " + gdnlib_path, LOG_NAME)
+		return null
+	gdnlib.store_line("[gd_resource type=\"GDNativeLibrary\" load_steps=2 format=2]")
+	gdnlib.store_line("")
+	gdnlib.store_line("[entry]")
+	gdnlib.store_line(native_entry_name + "=\"" + native_path + "\"")
+	gdnlib.store_line("")
+	gdnlib.store_line("[dependencies]")
+	gdnlib.store_line(native_entry_name + "=[  ]")
+	gdnlib.close()
 
-		# Always regenerate .gdnlib to ensure path is correct
-		var gdnlib = File.new()
-		gdnlib.open(gdnlib_path, File.WRITE)
-		gdnlib.store_line("[gd_resource type=\"GDNativeLibrary\" load_steps=2 format=2]")
-		gdnlib.store_line("")
-		gdnlib.store_line("[entry]")
-		gdnlib.store_line(native_entry_name + "=\"" + native_path + "\"")
-		gdnlib.store_line("")
-		gdnlib.store_line("[dependencies]")
-		gdnlib.store_line(native_entry_name + "=[  ]")
-		gdnlib.close()
-
-		# Always regenerate .gdns to ensure gdnlib path is correct
-		var gdns = File.new()
-		gdns.open(gdns_path, File.WRITE)
-		gdns.store_line("[gd_resource type=\"NativeScript\" load_steps=2 format=2]")
-		gdns.store_line("")
-		gdns.store_line("[ext_resource path=\"" + gdnlib_path + "\" type=\"GDNativeLibrary\" id=1]")
-		gdns.store_line("")
-		gdns.store_line("[resource]")
-		gdns.store_line("resource_name=\"DS5Native\"")
-		gdns.store_line("class_name=\"DS5Native\"")
-		gdns.store_line("library=ExtResource( 1 )")
-		gdns.close()
-		ModLoaderLog.info("[DS5] GDNative config regenerated in: " + tmp_dir, LOG_NAME)
+	# Always regenerate .gdns to ensure gdnlib path is correct
+	var gdns = File.new()
+	if gdns.open(gdns_path, File.WRITE) != OK:
+		ModLoaderLog.error("[DS5] Failed to write NativeScript config: " + gdns_path, LOG_NAME)
+		return null
+	gdns.store_line("[gd_resource type=\"NativeScript\" load_steps=2 format=2]")
+	gdns.store_line("")
+	gdns.store_line("[ext_resource path=\"" + gdnlib_path + "\" type=\"GDNativeLibrary\" id=1]")
+	gdns.store_line("")
+	gdns.store_line("[resource]")
+	gdns.store_line("resource_name=\"DS5Native\"")
+	gdns.store_line("class_name=\"DS5Native\"")
+	gdns.store_line("library=ExtResource( 1 )")
+	gdns.close()
+	ModLoaderLog.info("[DS5] GDNative config regenerated in: " + tmp_dir, LOG_NAME)
 
 	if not f.file_exists(native_path):
 		ModLoaderLog.error("[DS5] Native library not found at: " + native_path, LOG_NAME)
