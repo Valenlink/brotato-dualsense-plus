@@ -69,7 +69,9 @@ static int         g_ok = 0;
 static void _led_init(int s) {
 	memset(ds_led[s], 0, DS_LED_REPORT_SZ);
 	ds_led[s][0] = DS_LED_RID;   /* report ID = 0x02 */
-	ds_led[s][1] = 0x01;         /* valid_flag0: enable motor */
+	/* Do not mark the zeroed motor bytes as valid. SDL/Godot owns rumble;
+	   setting COMPATIBLE_VIBRATION here would cancel it on every LED write. */
+	ds_led[s][1] = 0x00;         /* valid_flag0: leave rumble unchanged */
 	ds_led[s][2] = 0x04;         /* valid_flag1: enable lightbar (bit 2) */
 	ds_led[s][45] = ds_led[s][46] = ds_led[s][47] = 128; /* white */
 }
