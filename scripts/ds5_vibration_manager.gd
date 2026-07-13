@@ -372,6 +372,8 @@ func _diag_check_native():
 			if nat.ds5_mixer_open(0, mix_rate):
 				_spkr_ready = true
 				ModLoaderLog.info("[DS5] Speaker pre-opened at " + str(mix_rate) + " Hz", LOG_NAME)
+			else:
+				ModLoaderLog.warning("[DS5] Native library loaded, but the DualSense speaker could not be opened.", LOG_NAME)
 
 
 func _setup_capture():
@@ -426,9 +428,9 @@ func _process(_delta):
 			# Fall through to process audio immediately
 		else:
 			if _spkr_retry_count == 1 or _spkr_retry_count % 60 == 0:
-				ModLoaderLog.error("[DS5] Speaker open failed (retry " + str(_spkr_retry_count) + "/" + str(_spkr_retry_max) + ") — is DualSense speaker device available in Windows Sound settings?", LOG_NAME)
+				ModLoaderLog.error("[DS5] Speaker open failed (retry " + str(_spkr_retry_count) + "/" + str(_spkr_retry_max) + ") — check that a USB DualSense audio output is available.", LOG_NAME)
 			if _spkr_retry_count >= _spkr_retry_max:
-				ModLoaderLog.error("[DS5] Speaker failed after " + str(_spkr_retry_max) + " retries, giving up. Check Windows Sound control panel for 'DualSense Wireless Controller' output device.", LOG_NAME)
+				ModLoaderLog.error("[DS5] Speaker failed after " + str(_spkr_retry_max) + " retries, giving up.", LOG_NAME)
 				_speaker_enabled = false
 			return
 
@@ -1009,11 +1011,25 @@ func _get_native():
 	_ds5_native = Reference.new()
 	_ds5_native.set_script(s)
 
-	if _ds5_native.has_method("ds5_set_lightbar"):
+	var required_methods = [
+		"ds5_set_lightbar",
+		"ds5_mixer_open",
+		"ds5_mixer_write",
+		"ds5_mixer_flush",
+		"ds5_mixer_close"
+	]
+	var missing_methods = []
+	for method_name in required_methods:
+		if not _ds5_native.has_method(method_name):
+			missing_methods.append(method_name)
+
+	if missing_methods.empty():
 		_native_ok = true
 		ModLoaderLog.info("[DS5] Native library loaded successfully, methods verified", LOG_NAME)
 	else:
-		ModLoaderLog.error("[DS5] Native library loaded but GDNative methods NOT registered! Library init may have crashed (hid_init?). Lightbar and speaker will not work.", LOG_NAME)
+		ModLoaderLog.error("[DS5] Native library unavailable; missing GDNative methods: " + str(missing_methods) + ". Lightbar and speaker are disabled.", LOG_NAME)
+		_ds5_native = null
+		return null
 
 	return _ds5_native
 
