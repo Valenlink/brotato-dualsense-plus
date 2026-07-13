@@ -50,10 +50,9 @@ macos: $(BUILD_DIR)
 # ---- Linux (native, for Steam Deck / desktop Linux) ----
 LINUX_CC       = gcc
 LINUX_CFLAGS   = -O2 -Wall -std=c11 -fPIC -D_GNU_SOURCE \
-               -DGDN_EXPORT="__attribute__((visibility(\"default\")))" \
-               -I$(GODOT_HEADERS) -I$(HIDAPI_DIR)/hidapi \
-               -I/usr/include/libusb-1.0
-LINUX_LDFLAGS  = -shared -lasound -lusb-1.0 -lpthread
+	               -DGDN_EXPORT="__attribute__((visibility(\"default\")))" \
+	               -I$(GODOT_HEADERS) -I$(HIDAPI_DIR)/hidapi
+LINUX_LDFLAGS  = -shared -lasound -ludev -lpthread
 LINUX_TARGET   = $(BUILD_DIR)/libds5_native.so
 
 linux: $(BUILD_DIR)
@@ -69,4 +68,4 @@ clean:
 	rm -rf $(BUILD_DIR)/*.dll $(BUILD_DIR)/*.dylib $(BUILD_DIR)/*.so
 	@echo "=== Cleaned ==="
 
-.PHONY: windows macos clean
+.PHONY: windows macos linux clean
