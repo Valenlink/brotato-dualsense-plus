@@ -193,49 +193,23 @@ static WAVEHDR   _spk_hdr[SPK_NUM_BUFFERS];
 static int16_t  *_spk_buf[SPK_NUM_BUFFERS];
 static int       _spk_busy[SPK_NUM_BUFFERS];
 
-/* Debug: dump PCM to WAV file */
-static FILE     *_spk_dump   = NULL;
-static uint32_t  _spk_dump_bytes = 0;
-
-static void _spk_dump_open(void) {
-	char path[512];
-	char *tmp = getenv("TEMP");
-	if (!tmp) tmp = ".";
-	snprintf(path, sizeof(path), "%s\\ds5_speaker_dump.wav", tmp);
-	_spk_dump = fopen(path, "wb");
-	if (_spk_dump) {
-		uint8_t hdr[44] = {0};
-		memcpy(hdr, "RIFF", 4);
-		memcpy(hdr + 8, "WAVE", 4);
-		memcpy(hdr + 12, "fmt ", 4);
-		hdr[16] = 16;
-		hdr[20] = 1;
-		hdr[22] = 1;
-		*(uint32_t*)(hdr + 24) = SPK_DEVICE_RATE;
-		*(uint32_t*)(hdr + 28) = SPK_DEVICE_RATE * 2;
-		hdr[32] = 2;
-		hdr[34] = 16;
-		memcpy(hdr + 36, "data", 4);
-		fwrite(hdr, 1, 44, _spk_dump);
-		_spk_dump_bytes = 0;
+static void _spk_close(void) {
+	if (_spk_dev != NULL) {
+		waveOutReset(_spk_dev);
 	}
-}
-
-static void _spk_dump_write(const int16_t *samples, int count) {
-	if (!_spk_dump) return;
-	fwrite(samples, 2, count, _spk_dump);
-	_spk_dump_bytes += count * 2;
-}
-
-static void _spk_dump_close(void) {
-	if (!_spk_dump) return;
-	fseek(_spk_dump, 4, SEEK_SET);
-	uint32_t riff_size = 36 + _spk_dump_bytes;
-	fwrite(&riff_size, 4, 1, _spk_dump);
-	fseek(_spk_dump, 40, SEEK_SET);
-	fwrite(&_spk_dump_bytes, 4, 1, _spk_dump);
-	fclose(_spk_dump);
-	_spk_dump = NULL;
+	for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
+		if (_spk_busy[i] && _spk_dev != NULL) {
+			waveOutUnprepareHeader(_spk_dev, &_spk_hdr[i], sizeof(WAVEHDR));
+		}
+		_spk_busy[i] = 0;
+		free(_spk_buf[i]);
+		_spk_buf[i] = NULL;
+	}
+	if (_spk_dev != NULL) {
+		waveOutClose(_spk_dev);
+		_spk_dev = NULL;
+	}
+	_spk_open = 0;
 }
 
 /* ---- internal: open waveOut for the DualSense speaker ---- */
@@ -274,10 +248,13 @@ static int _spk_init(int src_rate) {
 
 	for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
 		_spk_buf[i] = (int16_t *)calloc(SPK_MAX_SAMPLES, sizeof(int16_t));
+		if (_spk_buf[i] == NULL) {
+			_spk_close();
+			return 0;
+		}
 		_spk_busy[i] = 0;
 	}
 
-	_spk_dump_open();
 	_spk_open = 1;
 	return 1;
 }
@@ -331,13 +308,16 @@ static int _spk_write(const float *stereo, int frames, float vol) {
 		_spk_buf[h][j] = (int16_t)(mono * 32767.0f);
 	}
 
-	_spk_dump_write(_spk_buf[h], dst_frames);
-
 	memset(&_spk_hdr[h], 0, sizeof(WAVEHDR));
 	_spk_hdr[h].lpData = (LPSTR)_spk_buf[h];
 	_spk_hdr[h].dwBufferLength = dst_frames * 2;
-	waveOutPrepareHeader(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR));
-	waveOutWrite(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR));
+	if (waveOutPrepareHeader(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+		return 0;
+	}
+	if (waveOutWrite(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+		waveOutUnprepareHeader(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR));
+		return 0;
+	}
 	_spk_busy[h] = 1;
 	return 1;
 }
@@ -424,16 +404,7 @@ static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
 	godot_variant r; CORE->godot_variant_new_bool(&r, false);
 	if (!_spk_open) return r;
 
-	waveOutReset(_spk_dev);
-	for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
-		if (_spk_busy[i]) {
-			waveOutUnprepareHeader(_spk_dev, &_spk_hdr[i], sizeof(WAVEHDR));
-			_spk_busy[i] = 0;
-		}
-		free(_spk_buf[i]); _spk_buf[i] = NULL;
-	}
-	waveOutClose(_spk_dev); _spk_dev = NULL;
-	_spk_open = 0;
+	_spk_close();
 
 	CORE->godot_variant_destroy(&r);
 	CORE->godot_variant_new_bool(&r, true);
@@ -769,20 +740,7 @@ void GDN_EXPORT godot_gdnative_terminate(godot_gdnative_terminate_options *opts)
 	(void)opts;
 
 #ifdef _WIN32
-	_spk_dump_close();
-
-	if (_spk_open) {
-		waveOutReset(_spk_dev);
-		for (int i = 0; i < SPK_NUM_BUFFERS; i++) {
-			if (_spk_busy[i]) {
-				waveOutUnprepareHeader(_spk_dev, &_spk_hdr[i], sizeof(WAVEHDR));
-				_spk_busy[i] = 0;
-			}
-			free(_spk_buf[i]); _spk_buf[i] = NULL;
-		}
-		waveOutClose(_spk_dev); _spk_dev = NULL;
-		_spk_open = 0;
-	}
+	_spk_close();
 #elif defined(__linux__)
 	_spk_close();
 #endif

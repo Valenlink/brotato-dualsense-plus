@@ -272,6 +272,7 @@ var _spkr_ready = false
 var _spkr_retry_count = 0
 var _spkr_retry_max = 60
 var _capture = null
+var _capture_bus_idx = -1
 
 const CONTEXT_MENU = "menu"
 const CONTEXT_SHOP = "shop"
@@ -382,9 +383,28 @@ func _setup_capture():
 	_capture = AudioEffectCapture.new()
 	_capture.buffer_length = 0.05
 	AudioServer.add_bus_effect(bus_idx, _capture)
+	_capture_bus_idx = bus_idx
 
 	var mix_rate = AudioServer.get_mix_rate()
 	ModLoaderLog.info("[DS5] AudioEffectCapture added to Sound bus, mix_rate=" + str(mix_rate), LOG_NAME)
+
+
+func _exit_tree() -> void:
+	stop_all_vibration()
+
+	if _ds5_native != null and _native_ok and _ds5_native.has_method("ds5_mixer_close"):
+		_ds5_native.ds5_mixer_close(0)
+	_spkr_ready = false
+
+	if _capture != null and _capture_bus_idx >= 0 and _capture_bus_idx < AudioServer.get_bus_count():
+		for effect_idx in range(AudioServer.get_bus_effect_count(_capture_bus_idx) - 1, -1, -1):
+			if AudioServer.get_bus_effect(_capture_bus_idx, effect_idx) == _capture:
+				AudioServer.remove_bus_effect(_capture_bus_idx, effect_idx)
+				break
+	_capture = null
+	_capture_bus_idx = -1
+	_ds5_native = null
+	_native_ok = false
 
 
 func _process(_delta):
