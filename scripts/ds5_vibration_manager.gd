@@ -619,6 +619,13 @@ func _get_all_player_joypads() -> Array:
 func _get_joypads_for_player(player_index: int) -> Array:
 	var device_id = _get_physical_joypad_for_player(player_index)
 	if device_id < 0:
+		# v1.0 vibrated connected pads directly. Preserve that behavior for a
+		# single-player session when CoopService registered the player as keyboard
+		# or has not populated its remapped device yet.
+		var connected_joypads = Input.get_connected_joypads()
+		var player_count = CoopService.connected_players.size() if has_node("/root/CoopService") else 0
+		if connected_joypads.size() == 1 and player_count <= 1:
+			return [connected_joypads[0]]
 		return []
 	return [device_id]
 
