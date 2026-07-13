@@ -4,4 +4,3 @@ godot_headers/
 gdnative/hidapi/
 gdnative/build/
 .DS_Store
-deploy.sh
