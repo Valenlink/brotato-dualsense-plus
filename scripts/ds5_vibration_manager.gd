@@ -270,7 +270,8 @@ var _native_tried = false
 
 var _spkr_ready = false
 var _spkr_retry_count = 0
-var _spkr_retry_max = 60
+var _spkr_retry_elapsed = 0.0
+const SPKR_RETRY_INTERVAL = 1.0
 var _capture = null
 var _capture_bus_idx = -1
 
@@ -419,6 +420,10 @@ func _process(_delta):
 		return
 
 	if not _spkr_ready:
+		_spkr_retry_elapsed += _delta
+		if _spkr_retry_elapsed < SPKR_RETRY_INTERVAL:
+			return
+		_spkr_retry_elapsed = 0.0
 		_spkr_retry_count += 1
 		var mix_rate = AudioServer.get_mix_rate()
 		if nat.ds5_mixer_open(0, mix_rate):
@@ -427,11 +432,8 @@ func _process(_delta):
 			ModLoaderLog.info("[DS5] Speaker opened at " + str(mix_rate) + " Hz", LOG_NAME)
 			# Fall through to process audio immediately
 		else:
-			if _spkr_retry_count == 1 or _spkr_retry_count % 60 == 0:
-				ModLoaderLog.error("[DS5] Speaker open failed (retry " + str(_spkr_retry_count) + "/" + str(_spkr_retry_max) + ") — check that a USB DualSense audio output is available.", LOG_NAME)
-			if _spkr_retry_count >= _spkr_retry_max:
-				ModLoaderLog.error("[DS5] Speaker failed after " + str(_spkr_retry_max) + " retries, giving up.", LOG_NAME)
-				_speaker_enabled = false
+			if _spkr_retry_count == 1 or _spkr_retry_count % 10 == 0:
+				ModLoaderLog.warning("[DS5] Waiting for a USB DualSense audio output (attempt " + str(_spkr_retry_count) + ").", LOG_NAME)
 			return
 
 	if _capture != null:
