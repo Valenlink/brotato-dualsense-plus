@@ -479,7 +479,10 @@ func _get_speaker_preview_player():
 	_speaker_preview_player = AudioStreamPlayer.new()
 	_speaker_preview_player.name = "SpeakerPreview"
 	_speaker_preview_player.bus = "Sound"
-	_speaker_preview_player.volume_db = -10.0
+	# Match the normal menu button focus sound. MyMenuButtonParent sends this
+	# sample to SoundManager at 0 dB; applying the slider's -10 dB here made the
+	# preview much quieter even though both paths used the same speaker setting.
+	_speaker_preview_player.volume_db = 0.0
 	_speaker_preview_player.stream = sound
 	add_child(_speaker_preview_player)
 	return _speaker_preview_player
