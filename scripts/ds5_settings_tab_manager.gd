@@ -2,6 +2,7 @@ extends Node
 
 const MOD_ID = "wangerry-DualSensePlus"
 const CONFIG_UI_SCRIPT = "res://mods-unpacked/wangerry-DualSensePlus/scripts/ds5_config_popup.gd"
+const CONFIG_TAB_ICON_PATH = "res://ui/menus/global/gameplay_icon.png"
 const SETTINGS_POLL_INTERVAL_SECONDS = 0.2
 
 var _settings_menu = null
@@ -94,6 +95,7 @@ func _ensure_config_button(menu_options: Node, tab_container: Control) -> void:
 
 	var existing = button_row.get_node_or_null("DualSensePlus_but")
 	if existing != null and existing is Button:
+		_apply_config_button_content(existing, menu_options)
 		_move_config_button_last(button_row, existing)
 		if not tab_container.is_connected("tab_changed", self, "_on_settings_tab_changed"):
 			tab_container.connect("tab_changed", self, "_on_settings_tab_changed")
@@ -106,25 +108,28 @@ func _ensure_config_button(menu_options: Node, tab_container: Control) -> void:
 
 	var button = Button.new()
 	button.name = "DualSensePlus_but"
-	button.text = _ui_text("震动设置", "Vibration Settings")
-	button.icon = load("res://items/characters/streamer/streamer_gamepad.png")
-	button.expand_icon = true
 	button.toggle_mode = true
 	button.focus_mode = Control.FOCUS_ALL
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	button.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_copy_button_visuals(template_button, button)
-	button.text = _ui_text("震动设置", "Vibration Settings")
-	button.icon = load("res://items/characters/streamer/streamer_gamepad.png")
-	button.expand_icon = true
-	if button.has_method("set_text"):
-		button.set_text(_ui_text("震动设置", "Vibration Settings"))
+	_apply_config_button_content(button, menu_options)
 	button.connect("pressed", self, "_on_config_button_pressed")
 	button_row.add_child(button)
 	_move_config_button_last(button_row, button)
 	if not tab_container.is_connected("tab_changed", self, "_on_settings_tab_changed"):
 		tab_container.connect("tab_changed", self, "_on_settings_tab_changed")
 	_on_settings_tab_changed(tab_container.current_tab)
+
+
+func _apply_config_button_content(button: Button, menu_options: Node) -> void:
+	button.text = _ui_text("震动设置", "Vibration Settings")
+	var gameplay_button = menu_options.get_node_or_null("Buttons/HBoxContainer2/Gameplay_but")
+	if gameplay_button != null and gameplay_button is Button and gameplay_button.icon != null:
+		button.icon = gameplay_button.icon
+	else:
+		button.icon = load(CONFIG_TAB_ICON_PATH)
+	button.expand_icon = true
 
 
 func _move_config_button_last(button_row: Control, button: Button) -> void:
