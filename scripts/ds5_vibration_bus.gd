@@ -83,8 +83,8 @@ func emit_player_landing(player_index: int) -> void:
 	_emit("player_landing", player_index)
 
 
-func emit_menu_action(pressed: bool) -> void:
-	_emit("menu_press" if pressed else "menu_focus", -1)
+func emit_menu_action(pressed: bool, player_index: int = -1) -> void:
+	_emit("menu_press" if pressed else "menu_focus", player_index)
 
 
 func _flush_hit_batch(key: String) -> void:

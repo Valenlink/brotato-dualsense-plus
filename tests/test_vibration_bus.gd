@@ -1,6 +1,7 @@
 extends SceneTree
 
 var _events = []
+var _menu_events = []
 
 
 func _init() -> void:
@@ -37,13 +38,18 @@ func _init() -> void:
 	_assert(int(melee.hits) == 2, "melee hit count must be summed")
 	_assert(int(melee.kills) == 1, "melee kill count must be summed")
 	_assert(is_equal_approx(float(melee.theoretical_dps), 30.0), "theoretical DPS must survive aggregation")
+	bus.emit_menu_action(false, 2)
+	_assert(_menu_events.size() == 1, "menu focus event must be emitted")
+	_assert(int(_menu_events[0].player_index) == 2, "menu focus must retain controller player ownership")
 	print("DS5 vibration bus tests passed")
 	quit(0)
 
 
-func record_event(event_type: String, _player_index: int, payload: Dictionary) -> void:
+func record_event(event_type: String, player_index: int, payload: Dictionary) -> void:
 	if event_type == "combat_hit":
 		_events.append(payload)
+	elif event_type == "menu_focus" or event_type == "menu_press":
+		_menu_events.append({"event_type": event_type, "player_index": player_index})
 
 
 func _find_event(detail: String):

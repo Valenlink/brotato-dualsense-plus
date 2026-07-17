@@ -31,6 +31,7 @@ func _init() -> void:
 	_install_extension("extensions/unit_vibration_ext.gd", "Unit vibration bus")
 	_install_extension("extensions/weapon_vibration_ext.gd", "Weapon vibration bus")
 	_install_extension("extensions/menu_button_vibration_ext.gd", "Menu vibration bus")
+	_install_extension("extensions/inventory_element_vibration_ext.gd", "Selection vibration bus")
 	_install_extension("extensions/player_ext.gd", "Player")
 
 
