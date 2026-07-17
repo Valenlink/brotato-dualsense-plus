@@ -35,6 +35,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
+#include "ds5_haptics_win.h"
 #pragma comment(lib, "winmm.lib")
 #elif defined(__APPLE__)
 #include <AudioToolbox/AudioToolbox.h>
@@ -66,6 +67,7 @@ const godot_gdnative_ext_net_api_struct           *_gdnative_wrapper_net_api_str
 
 static hid_device *ds_h[DS_MAX_DEV]   = {NULL};
 static int         ds_id[DS_MAX_DEV]  = {-1,-1,-1,-1};
+static char       *ds_path[DS_MAX_DEV] = {NULL};
 static uint8_t     ds_led[DS_MAX_DEV][DS_LED_REPORT_SZ];
 static int         g_ok = 0;
 
@@ -111,6 +113,14 @@ static int _find_slot(int did) {
 	return -1;
 }
 
+static void _store_ds_path(int slot, const char *path) {
+	if (slot < 0 || slot >= DS_MAX_DEV || path == NULL) return;
+	free(ds_path[slot]);
+	size_t length = strlen(path) + 1;
+	ds_path[slot] = (char *)malloc(length);
+	if (ds_path[slot] != NULL) memcpy(ds_path[slot], path, length);
+}
+
 static int _open_ds(int did) {
 	int s = _find_slot(did);
 	if (s >= 0) return s;
@@ -127,6 +137,7 @@ static int _open_ds(int did) {
 		for (int i = 0; i < DS_MAX_DEV; i++) {
 			if (!ds_h[i]) {
 				ds_h[i] = h; ds_id[i] = did;
+				_store_ds_path(i, cur->path);
 				_led_init(i); _led_send(i);
 				hid_free_enumeration(devs);
 				return i;
@@ -144,6 +155,7 @@ static int _open_ds(int did) {
 		for (int i = 0; i < DS_MAX_DEV; i++) {
 			if (!ds_h[i]) {
 				ds_h[i] = h; ds_id[i] = did;
+				_store_ds_path(i, cur->path);
 				_led_init(i); _led_send(i);
 				hid_free_enumeration(devs);
 				return i;
@@ -1068,6 +1080,144 @@ static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
 }
 #endif
 
+/* ================================================================
+ * Advanced DualSense audio haptics (Windows USB, rear audio pair)
+ * ================================================================ */
+#ifdef _WIN32
+static int audio_haptics_mode_enabled[DS_MAX_DEV] = {0};
+
+static int _set_audio_haptics_mode(int did, int enabled) {
+	int slot = _open_ds(did);
+	if (slot < 0) return 0;
+	if (!enabled && !audio_haptics_mode_enabled[slot]) return 1;
+	/* 0xFC selects native audio haptics; 0xFF restores compatible rumble.
+	   Send the mode once, then return valid_flag0 to zero so later lightbar
+	   reports cannot overwrite haptics or SDL rumble with zero motor bytes. */
+	ds_led[slot][1] = enabled ? 0xFC : 0xFF;
+	ds_led[slot][3] = 0;
+	ds_led[slot][4] = 0;
+	_led_send(slot);
+	ds_led[slot][1] = 0x00;
+	audio_haptics_mode_enabled[slot] = enabled ? 1 : 0;
+	return 1;
+}
+#endif
+
+static godot_variant m_haptics_open(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	int ok = 0;
+#ifdef _WIN32
+	if (n >= 1) {
+		int did = (int)CORE->godot_variant_as_int(a[0]);
+		int slot = _open_ds(did);
+		if (slot >= 0 && ds_path[slot] != NULL)
+			ok = ds5_haptics_win_open(did, ds_path[slot]);
+	}
+#endif
+	godot_variant r;
+	CORE->godot_variant_new_bool(&r, ok ? true : false);
+	return r;
+}
+
+static godot_variant m_haptics_available(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	int ok = 0;
+#ifdef _WIN32
+	if (n >= 1)
+		ok = ds5_haptics_win_is_available((int)CORE->godot_variant_as_int(a[0]));
+#endif
+	godot_variant r;
+	CORE->godot_variant_new_bool(&r, ok ? true : false);
+	return r;
+}
+
+static godot_variant m_haptics_play(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	godot_variant r;
+	CORE->godot_variant_new_bool(&r, false);
+#ifdef _WIN32
+	if (n < 7) return r;
+	int did = (int)CORE->godot_variant_as_int(a[0]);
+	if (!ds5_haptics_win_is_available(did)) return r;
+	godot_pool_vector2_array amplitude =
+		CORE->godot_variant_as_pool_vector2_array(a[1]);
+	godot_pool_vector2_array frequency =
+		CORE->godot_variant_as_pool_vector2_array(a[2]);
+	int amplitude_count = CORE->godot_pool_vector2_array_size(&amplitude);
+	int frequency_count = CORE->godot_pool_vector2_array_size(&frequency);
+	if (amplitude_count < 2) {
+		CORE->godot_pool_vector2_array_destroy(&amplitude);
+		CORE->godot_pool_vector2_array_destroy(&frequency);
+		return r;
+	}
+	godot_pool_vector2_array_read_access *amplitude_access =
+		CORE->godot_pool_vector2_array_read(&amplitude);
+	godot_pool_vector2_array_read_access *frequency_access =
+		frequency_count > 0 ? CORE->godot_pool_vector2_array_read(&frequency) : NULL;
+	const float *amplitude_points = (const float *)
+		CORE->godot_pool_vector2_array_read_access_ptr(amplitude_access);
+	const float *frequency_points = frequency_access != NULL ? (const float *)
+		CORE->godot_pool_vector2_array_read_access_ptr(frequency_access) : NULL;
+	float intensity = (float)CORE->godot_variant_as_real(a[3]);
+	float left_gain = (float)CORE->godot_variant_as_real(a[4]);
+	float right_gain = (float)CORE->godot_variant_as_real(a[5]);
+	float pitch_scale = (float)CORE->godot_variant_as_real(a[6]);
+	/* Switch only the target controller after its Container-ID-matched audio
+	   endpoint is ready. Other local DualSense controllers remain independent. */
+	int ok = _set_audio_haptics_mode(did, 1);
+	if (ok) {
+		ok = ds5_haptics_win_play(did, amplitude_points, amplitude_count,
+			frequency_points, frequency_count, intensity, left_gain, right_gain,
+			pitch_scale);
+	}
+	if (!ok) _set_audio_haptics_mode(did, 0);
+	CORE->godot_pool_vector2_array_read_access_destroy(amplitude_access);
+	if (frequency_access != NULL)
+		CORE->godot_pool_vector2_array_read_access_destroy(frequency_access);
+	CORE->godot_pool_vector2_array_destroy(&amplitude);
+	CORE->godot_pool_vector2_array_destroy(&frequency);
+	CORE->godot_variant_destroy(&r);
+	CORE->godot_variant_new_bool(&r, ok ? true : false);
+#endif
+	return r;
+}
+
+static godot_variant m_haptics_stop(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+#ifdef _WIN32
+	int did = n >= 1 ? (int)CORE->godot_variant_as_int(a[0]) : -1;
+	ds5_haptics_win_stop(did);
+#endif
+	godot_variant r;
+	CORE->godot_variant_new_bool(&r, true);
+	return r;
+}
+
+static godot_variant m_haptics_close(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+#ifdef _WIN32
+	int did = n >= 1 ? (int)CORE->godot_variant_as_int(a[0]) : -1;
+	for (int slot = 0; slot < DS_MAX_DEV; slot++) {
+		if (ds_id[slot] >= 0 && (did < 0 || ds_id[slot] == did))
+			_set_audio_haptics_mode(ds_id[slot], 0);
+	}
+	ds5_haptics_win_close(did);
+#endif
+	godot_variant r;
+	CORE->godot_variant_new_bool(&r, true);
+	return r;
+}
+
 /* Windows diagnostic counters. Stat ids:
  * 0 submitted frames, 1 played frames, 2 queued frames, 3 busy buffers,
  * 4 dropped writes, 5 prepare errors, 6 write errors. Other platforms return 0. */
@@ -1125,7 +1275,13 @@ static godot_variant m_is_conn(godot_object *o, void *md, void *ud,
 void GDN_EXPORT godot_gdnative_init(godot_gdnative_init_options *opts) {
 	GDNATIVE_API_INIT(opts);
 	memset(ds_h, 0, sizeof(ds_h));
-	for (int i = 0; i < DS_MAX_DEV; i++) ds_id[i] = -1;
+	memset(ds_path, 0, sizeof(ds_path));
+	for (int i = 0; i < DS_MAX_DEV; i++) {
+		ds_id[i] = -1;
+#ifdef _WIN32
+		audio_haptics_mode_enabled[i] = 0;
+#endif
+	}
 	g_ok = (hid_init() == 0);
 }
 
@@ -1133,6 +1289,9 @@ void GDN_EXPORT godot_gdnative_terminate(godot_gdnative_terminate_options *opts)
 	(void)opts;
 
 #ifdef _WIN32
+	for (int slot = 0; slot < DS_MAX_DEV; slot++)
+		if (ds_id[slot] >= 0) _set_audio_haptics_mode(ds_id[slot], 0);
+	ds5_haptics_win_close(-1);
 	_spk_close();
 #elif defined(__APPLE__)
 	_spk_close();
@@ -1140,8 +1299,11 @@ void GDN_EXPORT godot_gdnative_terminate(godot_gdnative_terminate_options *opts)
 	_spk_close();
 #endif
 
-	for (int i = 0; i < DS_MAX_DEV; i++)
+	for (int i = 0; i < DS_MAX_DEV; i++) {
 		if (ds_h[i]) { hid_close(ds_h[i]); ds_h[i] = NULL; }
+		free(ds_path[i]);
+		ds_path[i] = NULL;
+	}
 	if (g_ok) { hid_exit(); g_ok = 0; }
 }
 
@@ -1167,6 +1329,16 @@ void GDN_EXPORT godot_nativescript_init(void *handle) {
 	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_close", attr, m);
 	m.method = m_mx_get_stat;
 	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_get_stat", attr, m);
+	m.method = m_haptics_open;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_haptics_open", attr, m);
+	m.method = m_haptics_available;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_haptics_is_available", attr, m);
+	m.method = m_haptics_play;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_haptics_play", attr, m);
+	m.method = m_haptics_stop;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_haptics_stop", attr, m);
+	m.method = m_haptics_close;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_haptics_close", attr, m);
 	m.method = m_is_conn;
 	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_is_connected", attr, m);
 }

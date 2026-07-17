@@ -16,22 +16,32 @@ BUILD_DIR     = build
 
 # ---- Sources ----
 SRC_C   = $(SRC_DIR)/ds5_native.c
+WIN_HAPTICS_CPP = $(SRC_DIR)/ds5_haptics_win.cpp
 HID_C   = $(HIDAPI_DIR)/windows/hid.c
 SRCS    = $(SRC_C) $(HID_C)
 LINUX_SRCS = $(SRC_C) $(HIDAPI_DIR)/linux/hid.c
 
 # ---- Windows (cross-compile via mingw-w64) ----
 WIN_CC       = x86_64-w64-mingw32-gcc
+WIN_CXX      = x86_64-w64-mingw32-g++
 WIN_CFLAGS   = -O2 -Wall -std=c11 \
                -D_WIN32 -D_WIN32_WINNT=0x0601 \
                -DGDN_EXPORT="__declspec(dllexport)" \
                -I$(GODOT_HEADERS) -I$(HIDAPI_DIR)/hidapi
-WIN_LDFLAGS  = -shared -static-libgcc \
-               -lhid -lsetupapi -lwinmm
+WIN_CXXFLAGS = -O2 -Wall -std=c++17 \
+               -D_WIN32 -D_WIN32_WINNT=0x0601
+WIN_LDFLAGS  = -shared -static-libgcc -static-libstdc++ \
+		       -lhid -lsetupapi -lwinmm -lole32 -luuid -lksuser -lcfgmgr32
 WIN_TARGET   = $(BUILD_DIR)/libds5_native.dll
+WIN_NATIVE_OBJ = $(BUILD_DIR)/ds5_native.win.o
+WIN_HID_OBJ = $(BUILD_DIR)/hid.win.o
+WIN_HAPTICS_OBJ = $(BUILD_DIR)/ds5_haptics_win.o
 
 windows: $(BUILD_DIR)
-	$(WIN_CC) $(WIN_CFLAGS) $(SRCS) -o $(WIN_TARGET) $(WIN_LDFLAGS)
+	$(WIN_CC) $(WIN_CFLAGS) -c $(SRC_C) -o $(WIN_NATIVE_OBJ)
+	$(WIN_CC) $(WIN_CFLAGS) -c $(HID_C) -o $(WIN_HID_OBJ)
+	$(WIN_CXX) $(WIN_CXXFLAGS) -c $(WIN_HAPTICS_CPP) -o $(WIN_HAPTICS_OBJ)
+	$(WIN_CXX) $(WIN_NATIVE_OBJ) $(WIN_HID_OBJ) $(WIN_HAPTICS_OBJ) -o $(WIN_TARGET) $(WIN_LDFLAGS)
 	@echo "=== Windows DLL built: $(WIN_TARGET) ==="
 
 # ---- macOS (native, self-contained hidapi) ----
@@ -67,7 +77,7 @@ $(BUILD_DIR):
 
 # ---- Clean ----
 clean:
-	rm -rf $(BUILD_DIR)/*.dll $(BUILD_DIR)/*.dylib $(BUILD_DIR)/*.so
+	rm -rf $(BUILD_DIR)/*.dll $(BUILD_DIR)/*.dylib $(BUILD_DIR)/*.so $(BUILD_DIR)/*.o
 	@echo "=== Cleaned ==="
 
 audit:
