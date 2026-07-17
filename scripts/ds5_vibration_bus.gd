@@ -2,8 +2,10 @@ extends Node
 
 const HIT_SETTLE_MS = 45
 const HIT_MAX_WAIT_MS = 100
+const UI_EVENT_DEDUPE_MS = 30
 
 var _pending_hits = {}
+var _last_ui_events = {}
 var _manager = null
 var _diag_elapsed = 0.0
 var _diag_attacks = 0
@@ -20,6 +22,10 @@ var _diag_max_damage_share = 0.0
 func _ready() -> void:
 	pause_mode = Node.PAUSE_MODE_PROCESS
 	set_process(true)
+	var tree = get_tree()
+	if tree != null and not tree.is_connected("node_added", self, "_on_tree_node_added"):
+		tree.connect("node_added", self, "_on_tree_node_added")
+	call_deferred("_connect_existing_ui_controls")
 
 
 func _process(delta: float) -> void:
@@ -33,6 +39,7 @@ func _process(delta: float) -> void:
 		_flush_hit_batch(key)
 	_diag_elapsed += delta
 	if _diag_elapsed >= 1.0:
+		_prune_ui_events(now)
 		_log_and_reset_diagnostics()
 
 
@@ -87,6 +94,68 @@ func emit_menu_action(pressed: bool, player_index: int = -1) -> void:
 	_emit("menu_press" if pressed else "menu_focus", player_index)
 
 
+func emit_ui_control_action(control_id: int, pressed: bool, player_index: int = -1) -> void:
+	var event_key = str(control_id) + (":press" if pressed else ":focus")
+	var now = OS.get_ticks_msec()
+	if now - int(_last_ui_events.get(event_key, -UI_EVENT_DEDUPE_MS)) < UI_EVENT_DEDUPE_MS:
+		return
+	_last_ui_events[event_key] = now
+	emit_menu_action(pressed, player_index)
+
+
+func _connect_existing_ui_controls() -> void:
+	var tree = get_tree()
+	if tree != null and tree.root != null:
+		_connect_ui_controls_recursive(tree.root)
+
+
+func _connect_ui_controls_recursive(node: Node) -> void:
+	if node is Control:
+		_connect_ui_control(node)
+	for child in node.get_children():
+		_connect_ui_controls_recursive(child)
+
+
+func _on_tree_node_added(node: Node) -> void:
+	if node is Control:
+		_connect_ui_control(node)
+
+
+func _connect_ui_control(control: Control) -> void:
+	var control_ref = weakref(control)
+	if not control.is_connected("focus_entered", self, "_on_ui_control_focused"):
+		control.connect("focus_entered", self, "_on_ui_control_focused", [control_ref])
+	if control.has_signal("pressed") and not control.is_connected("pressed", self, "_on_ui_control_pressed"):
+		control.connect("pressed", self, "_on_ui_control_pressed", [control_ref])
+
+
+func _on_ui_control_focused(control_ref: WeakRef) -> void:
+	var control = control_ref.get_ref()
+	if control == null or not is_instance_valid(control):
+		return
+	emit_ui_control_action(control.get_instance_id(), false, _get_ui_control_player_index(control))
+
+
+func _on_ui_control_pressed(control_ref: WeakRef) -> void:
+	var control = control_ref.get_ref()
+	if control == null or not is_instance_valid(control):
+		return
+	emit_ui_control_action(control.get_instance_id(), true, _get_ui_control_player_index(control))
+
+
+func _get_ui_control_player_index(control: Control) -> int:
+	var focus_signal = get_node_or_null("/root/FocusEmulatorSignal")
+	if focus_signal != null and focus_signal.has_method("get_player_index"):
+		return int(focus_signal.get_player_index(control))
+	return -1
+
+
+func _prune_ui_events(now: int) -> void:
+	for event_key in _last_ui_events.keys():
+		if now - int(_last_ui_events[event_key]) > 1000:
+			_last_ui_events.erase(event_key)
+
+
 func _flush_hit_batch(key: String) -> void:
 	if not _pending_hits.has(key):
 		return
@@ -136,5 +205,8 @@ func _get_manager():
 
 
 func _exit_tree() -> void:
+	var tree = get_tree()
+	if tree != null and tree.is_connected("node_added", self, "_on_tree_node_added"):
+		tree.disconnect("node_added", self, "_on_tree_node_added")
 	for key in _pending_hits.keys():
 		_flush_hit_batch(key)

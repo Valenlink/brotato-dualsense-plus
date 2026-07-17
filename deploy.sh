@@ -6,7 +6,7 @@ SCRIPT_DIR="$(pwd)"
 GODOT="${GODOT:-$SCRIPT_DIR/../brotatogether/.tools/godot36/Godot.app/Contents/MacOS/Godot}"
 MOD_NAME="wangerry-DualSensePlus"
 ZIP="$MOD_NAME.zip"
-MOD_FILES="mod_main.gd extensions/player_ext.gd extensions/unit_vibration_ext.gd extensions/weapon_vibration_ext.gd extensions/menu_button_vibration_ext.gd extensions/inventory_element_vibration_ext.gd scripts/ds5_vibration_manager.gd scripts/ds5_vibration_bus.gd scripts/ds5_haptic_library.gd scripts/ds5_config_popup.gd scripts/ds5_settings_tab_manager.gd"
+MOD_FILES="mod_main.gd extensions/player_ext.gd extensions/unit_vibration_ext.gd extensions/weapon_vibration_ext.gd scripts/ds5_vibration_manager.gd scripts/ds5_vibration_bus.gd scripts/ds5_haptic_library.gd scripts/ds5_config_popup.gd scripts/ds5_settings_tab_manager.gd"
 REMOTE_HOST="${REMOTE_HOST:-ecs-user@wangerry.com}"
 REMOTE_PORT="${REMOTE_PORT:-27082}"
 REMOTE_BASE_DIR="${REMOTE_BASE_DIR:-/home/ecs-user/docker/nginx/data/brotato}"
@@ -36,6 +36,14 @@ if [ "$FAIL" -eq 1 ]; then
 fi
 
 echo "=== 2. extra checks ==="
+# Extending either of these widely inherited game UI classes forces Godot to
+# reload their entire compiled-script dependency chains. That previously made
+# unrelated screens (notably RerollButton) fail to parse and blocked main.tscn.
+if grep -R -nE 'extends "res://(ui/menus/global/my_menu_button_parent|items/global/inventory_element)\.gd"' extensions; then
+  echo "  FAIL: UI vibration must observe runtime signals, not extend shared game UI classes"
+  FAIL=1
+fi
+
 # Check for common Godot 3.x issues
 for f in $MOD_FILES; do
   # "not in" operator (Godot 4 syntax)

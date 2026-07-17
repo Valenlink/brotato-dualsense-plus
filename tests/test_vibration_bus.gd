@@ -38,9 +38,12 @@ func _init() -> void:
 	_assert(int(melee.hits) == 2, "melee hit count must be summed")
 	_assert(int(melee.kills) == 1, "melee kill count must be summed")
 	_assert(is_equal_approx(float(melee.theoretical_dps), 30.0), "theoretical DPS must survive aggregation")
-	bus.emit_menu_action(false, 2)
+	bus.emit_ui_control_action(123, false, 2)
+	bus.emit_ui_control_action(123, false, 2)
 	_assert(_menu_events.size() == 1, "menu focus event must be emitted")
 	_assert(int(_menu_events[0].player_index) == 2, "menu focus must retain controller player ownership")
+	bus.emit_ui_control_action(123, true, 2)
+	_assert(_menu_events.size() == 2, "focus and press must be distinct UI events")
 	print("DS5 vibration bus tests passed")
 	quit(0)
 
