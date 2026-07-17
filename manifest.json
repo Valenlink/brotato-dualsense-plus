@@ -47,7 +47,7 @@
             "description": "按钮点击、菜单导航等轻反馈 / Button taps and menu navigation feedback.",
             "minimum": 0.0,
             "maximum": 3.0,
-            "default": 0.8
+            "default": 1.0
           },
           "shop_strength": {
             "type": "number",
@@ -55,7 +55,7 @@
             "description": "购买、刷新、Ban 等商店操作反馈 / Buy, reroll, and ban feedback.",
             "minimum": 0.0,
             "maximum": 3.0,
-            "default": 0.9
+            "default": 1.0
           },
           "battle_strength": {
             "type": "number",
@@ -71,7 +71,7 @@
             "description": "挥刀、近距离打击这类反馈 / Weapon swings and close-range impact feedback.",
             "minimum": 0.0,
             "maximum": 3.0,
-            "default": 0.9
+            "default": 1.0
           },
           "battle_ranged_strength": {
             "type": "number",
@@ -79,7 +79,7 @@
             "description": "枪声、连射等远程开火反馈 / Gunshots, bursts, and other ranged fire feedback.",
             "minimum": 0.0,
             "maximum": 3.0,
-            "default": 0.8
+            "default": 1.0
           },
           "battle_fire_strength": {
             "type": "number",
@@ -87,7 +87,7 @@
             "description": "火焰、灼烧、持续伤害反馈 / Flame, burn, and damage-over-time feedback.",
             "minimum": 0.0,
             "maximum": 3.0,
-            "default": 0.7
+            "default": 1.0
           },
           "battle_explosion_strength": {
             "type": "number",
@@ -119,7 +119,7 @@
             "description": "拾取、提示等小反馈 / Small non-combat feedback such as item pickups and alerts.",
             "minimum": 0.0,
             "maximum": 3.0,
-            "default": 0.6
+            "default": 1.0
           },
           "steamdeck_strength": {
             "type": "number",

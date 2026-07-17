@@ -46,7 +46,7 @@ const SETTING_DEFS = [
 		"title_en": "Menu strength",
 		"desc_zh": "按钮点击、菜单导航等轻反馈。",
 		"desc_en": "Button taps and menu navigation feedback.",
-		"default": 0.8,
+		"default": 1.0,
 		"min": 0.0,
 		"max": 3.0,
 		"step": 1.0
@@ -60,7 +60,7 @@ const SETTING_DEFS = [
 		"title_en": "Shop strength",
 		"desc_zh": "购买、刷新、Ban 等商店操作反馈。",
 		"desc_en": "Buy, reroll, and ban feedback.",
-		"default": 0.9,
+		"default": 1.0,
 		"min": 0.0,
 		"max": 3.0,
 		"step": 1.0
@@ -88,7 +88,7 @@ const SETTING_DEFS = [
 		"title_en": "Melee hits",
 		"desc_zh": "挥刀、近距离打击这类反馈。",
 		"desc_en": "Weapon swings and close-range impact feedback.",
-		"default": 0.9,
+		"default": 1.0,
 		"min": 0.0,
 		"max": 3.0,
 		"step": 1.0
@@ -102,7 +102,7 @@ const SETTING_DEFS = [
 		"title_en": "Ranged shots",
 		"desc_zh": "枪声、连射等远程开火反馈。",
 		"desc_en": "Gunshots, bursts, and other ranged fire feedback.",
-		"default": 0.8,
+		"default": 1.0,
 		"min": 0.0,
 		"max": 3.0,
 		"step": 1.0
@@ -116,7 +116,7 @@ const SETTING_DEFS = [
 		"title_en": "Fire and burn",
 		"desc_zh": "火焰、灼烧、持续伤害反馈。",
 		"desc_en": "Flame, burn, and damage-over-time feedback.",
-		"default": 0.7,
+		"default": 1.0,
 		"min": 0.0,
 		"max": 3.0,
 		"step": 1.0
@@ -172,7 +172,7 @@ const SETTING_DEFS = [
 		"title_en": "Notifications",
 		"desc_zh": "拾取、提示等小反馈。",
 		"desc_en": "Small non-combat feedback such as item pickups and alerts.",
-		"default": 0.6,
+		"default": 1.0,
 		"min": 0.0,
 		"max": 3.0,
 		"step": 1.0

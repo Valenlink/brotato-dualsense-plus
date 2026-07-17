@@ -2,6 +2,23 @@ extends Node
 
 const MOD_DIR = "wangerry-DualSensePlus"
 const LOG_NAME = "wangerry-DualSensePlus"
+const VIBRATION_DEFAULTS_MIGRATION_KEY = "vibration_defaults_restored_to_v1"
+const REDUCED_VIBRATION_DEFAULTS = {
+	"menu_strength": 0.8,
+	"shop_strength": 0.9,
+	"battle_melee_strength": 0.9,
+	"battle_ranged_strength": 0.8,
+	"battle_fire_strength": 0.7,
+	"battle_notification_strength": 0.6,
+}
+const VIBRATION_LEGACY_KEYS = {
+	"menu_strength": "vibration_menu_intensity",
+	"shop_strength": "vibration_shop_intensity",
+	"battle_melee_strength": "vibration_battle_melee_intensity",
+	"battle_ranged_strength": "vibration_battle_ranged_intensity",
+	"battle_fire_strength": "vibration_battle_fire_intensity",
+	"battle_notification_strength": "vibration_battle_notification_intensity",
+}
 
 var mod_dir_path = ""
 
@@ -81,3 +98,29 @@ func _ensure_default_config() -> void:
 	if mod_data.current_config == null:
 		ModLoaderConfig.set_current_config(default_config)
 		ModLoaderLog.info("Default config activated for DualSensePlus.", LOG_NAME)
+		return
+
+	_migrate_reduced_vibration_defaults(mod_data.current_config)
+
+
+func _migrate_reduced_vibration_defaults(current_config) -> void:
+	var config = current_config.data
+	if bool(config.get(VIBRATION_DEFAULTS_MIGRATION_KEY, false)):
+		return
+
+	var migrated_keys = []
+	for key in REDUCED_VIBRATION_DEFAULTS:
+		var legacy_key = str(VIBRATION_LEGACY_KEYS[key])
+		var value = config.get(key, config.get(legacy_key, null))
+		if value != null and is_equal_approx(float(value), float(REDUCED_VIBRATION_DEFAULTS[key])):
+			config[key] = 1.0
+			if config.has(legacy_key):
+				config[legacy_key] = 1.0
+			migrated_keys.append(key)
+
+	config[VIBRATION_DEFAULTS_MIGRATION_KEY] = true
+	current_config.data = config
+	if not current_config.save_to_file():
+		ModLoaderLog.error("Failed to save restored vibration defaults.", LOG_NAME)
+	elif not migrated_keys.empty():
+		ModLoaderLog.info("Restored v1 vibration defaults: " + PoolStringArray(migrated_keys).join(", "), LOG_NAME)
