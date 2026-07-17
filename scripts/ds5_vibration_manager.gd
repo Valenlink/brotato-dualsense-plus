@@ -1313,13 +1313,19 @@ func trigger_bus_event(event_type: String, player_index: int, payload: Dictionar
 		var damage = float(payload.get("damage", 0))
 		var hits = int(payload.get("hits", 1))
 		var kills = int(payload.get("kills", 0))
-		var hit_mult = clamp(0.35 + sqrt(max(0.0, damage)) / 10.0 + min(max(0, hits - 1), 6) * 0.12 + min(kills, 3) * 0.12, 0.4, 1.8)
+		var theoretical_dps = max(0.01, float(payload.get("theoretical_dps", damage)))
+		var attack_cycle = max(0.01, float(payload.get("attack_cycle_seconds", 1.0)))
+		var damage_share = damage / max(1.0, theoretical_dps * attack_cycle)
+		var hit_count_coeff = 1.0 + (log(max(1, hits)) / log(2.0)) * 0.12
+		var kill_coeff = 1.0 + min(kills, 5) * 0.08
+		var impact_score = pow(max(0.01, damage_share), 0.45) * hit_count_coeff * kill_coeff
+		var hit_mult = clamp(0.22 + 0.78 * impact_score, 0.25, 2.4)
 		var hit_pattern = Pattern.MEDIUM_IMPACT
 		if hit_detail == DETAIL_EXPLOSION:
 			hit_pattern = Pattern.EXPLOSION
 		elif hit_detail == DETAIL_FIRE:
 			hit_pattern = Pattern.FLAME
-		elif hits >= 4 or damage >= 40.0:
+		elif impact_score >= 1.25:
 			hit_pattern = Pattern.HEAVY_IMPACT
 		_trigger_vibration_for_player(hit_pattern, player_index, hit_mult, CONTEXT_BATTLE, hit_detail)
 	elif event_type == "player_damage":

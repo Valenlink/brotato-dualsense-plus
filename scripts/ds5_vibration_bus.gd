@@ -13,6 +13,8 @@ var _diag_damage = 0
 var _diag_kills = 0
 var _diag_max_batch_hits = 0
 var _diag_max_batch_damage = 0
+var _diag_max_theoretical_dps = 0.0
+var _diag_max_damage_share = 0.0
 
 
 func _ready() -> void:
@@ -42,7 +44,7 @@ func emit_weapon_attack(player_index: int, detail: String, base_damage: int) -> 
 	})
 
 
-func emit_combat_hit(player_index: int, damage: int, position: Vector2, source_id: int, attack_id: int, detail: String, killed: bool) -> void:
+func emit_combat_hit(player_index: int, damage: int, position: Vector2, source_id: int, attack_id: int, detail: String, killed: bool, damage_profile: Dictionary = {}) -> void:
 	if player_index < 0 or damage <= 0:
 		return
 	var batch_id = str(attack_id) if attack_id >= 0 else detail
@@ -56,6 +58,9 @@ func emit_combat_hit(player_index: int, damage: int, position: Vector2, source_i
 			"hits": 0,
 			"kills": 0,
 			"position": position,
+			"expected_attack_damage": float(damage_profile.get("expected_attack_damage", max(1, damage))),
+			"attack_cycle_seconds": float(damage_profile.get("attack_cycle_seconds", 1.0)),
+			"theoretical_dps": float(damage_profile.get("theoretical_dps", max(1, damage))),
 			"first_msec": now,
 			"last_msec": now,
 		}
@@ -93,12 +98,16 @@ func _flush_hit_batch(key: String) -> void:
 	_diag_kills += int(batch.kills)
 	_diag_max_batch_hits = max(_diag_max_batch_hits, int(batch.hits))
 	_diag_max_batch_damage = max(_diag_max_batch_damage, int(batch.damage))
+	var damage_budget = max(1.0, float(batch.theoretical_dps) * float(batch.attack_cycle_seconds))
+	var damage_share = float(batch.damage) / damage_budget
+	_diag_max_theoretical_dps = max(_diag_max_theoretical_dps, float(batch.theoretical_dps))
+	_diag_max_damage_share = max(_diag_max_damage_share, damage_share)
 	_emit("combat_hit", int(batch.player_index), batch)
 
 
 func _log_and_reset_diagnostics() -> void:
 	if _diag_attacks > 0 or _diag_batches > 0:
-		print("[DS5-VIB-BUS] attacks=" + str(_diag_attacks) + " batches=" + str(_diag_batches) + " hits=" + str(_diag_hits) + " damage=" + str(_diag_damage) + " kills=" + str(_diag_kills) + " max_batch_hits=" + str(_diag_max_batch_hits) + " max_batch_damage=" + str(_diag_max_batch_damage))
+		print("[DS5-VIB-BUS] attacks=" + str(_diag_attacks) + " batches=" + str(_diag_batches) + " hits=" + str(_diag_hits) + " damage=" + str(_diag_damage) + " kills=" + str(_diag_kills) + " max_batch_hits=" + str(_diag_max_batch_hits) + " max_batch_damage=" + str(_diag_max_batch_damage) + " max_theoretical_dps=" + str(stepify(_diag_max_theoretical_dps, 0.01)) + " max_damage_share=" + str(stepify(_diag_max_damage_share, 0.01)))
 	_diag_elapsed = 0.0
 	_diag_attacks = 0
 	_diag_batches = 0
@@ -107,6 +116,8 @@ func _log_and_reset_diagnostics() -> void:
 	_diag_kills = 0
 	_diag_max_batch_hits = 0
 	_diag_max_batch_damage = 0
+	_diag_max_theoretical_dps = 0.0
+	_diag_max_damage_share = 0.0
 
 
 func _emit(event_type: String, player_index: int, payload: Dictionary = {}) -> void:

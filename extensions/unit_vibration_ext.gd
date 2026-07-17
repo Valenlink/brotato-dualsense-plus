@@ -19,10 +19,11 @@ func take_damage(value: int, args: TakeDamageArgs) -> Array:
 		if is_instance_valid(args.hitbox.from):
 			source_id = int(args.hitbox.from.get_instance_id())
 	var detail = _ds5_get_hit_detail(args)
+	var damage_profile = _ds5_get_damage_profile(args, player_index)
 	var killed = current_stats.health <= 0
 	var bus = _ds5_get_vibration_bus()
 	if bus != null and bus.has_method("emit_combat_hit"):
-		bus.emit_combat_hit(player_index, actual_damage, global_position, source_id, attack_id, detail, killed)
+		bus.emit_combat_hit(player_index, actual_damage, global_position, source_id, attack_id, detail, killed, damage_profile)
 	return result
 
 
@@ -46,6 +47,42 @@ func _ds5_get_hit_detail(args) -> String:
 	if source_stats is RangedWeaponStats:
 		return "ranged"
 	return "default"
+
+
+func _ds5_get_damage_profile(args, player_index: int) -> Dictionary:
+	var fallback_damage = max(1.0, float(args.hitbox.damage)) if args.hitbox != null else 1.0
+	var profile = {
+		"expected_attack_damage": fallback_damage,
+		"attack_cycle_seconds": 1.0,
+		"theoretical_dps": fallback_damage,
+	}
+	if args.hitbox == null or not is_instance_valid(args.hitbox.from):
+		return profile
+	var source = args.hitbox.from
+	var source_stats = source.get("current_stats") if "current_stats" in source else null
+	if source_stats == null or not source_stats.has_method("get_cooldown_value") or not ("damage" in source_stats):
+		return profile
+
+	var expected_attack_damage = max(1.0, float(source_stats.damage))
+	if source_stats is RangedWeaponStats:
+		expected_attack_damage *= max(1, int(source_stats.nb_projectiles))
+	if "crit_chance" in source_stats and "crit_damage" in source_stats:
+		var crit_chance = clamp(float(source_stats.crit_chance), 0.0, 1.0)
+		var crit_damage = max(1.0, float(source_stats.crit_damage))
+		expected_attack_damage *= 1.0 + crit_chance * (crit_damage - 1.0)
+
+	var attack_cycle = max(0.01, float(source_stats.get_cooldown_value(player_index, 1.0)))
+	if "additional_cooldown_every_x_shots" in source_stats and "additional_cooldown_multiplier" in source_stats:
+		var every_x_shots = int(source_stats.additional_cooldown_every_x_shots)
+		var extra_cooldown_mult = float(source_stats.additional_cooldown_multiplier)
+		if every_x_shots > 0 and extra_cooldown_mult > 1.0:
+			var long_cycle = max(attack_cycle, float(source_stats.get_cooldown_value(player_index, extra_cooldown_mult)))
+			attack_cycle += (long_cycle - attack_cycle) / every_x_shots
+
+	profile.expected_attack_damage = expected_attack_damage
+	profile.attack_cycle_seconds = attack_cycle
+	profile.theoretical_dps = expected_attack_damage / attack_cycle
+	return profile
 
 
 func _ds5_get_vibration_bus():

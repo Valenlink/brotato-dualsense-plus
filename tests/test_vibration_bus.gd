@@ -21,9 +21,10 @@ func _init() -> void:
 	bus.set_script(load("res://scripts/ds5_vibration_bus.gd"))
 	mod_node.add_child(bus)
 
-	bus.emit_combat_hit(0, 12, Vector2.ZERO, 101, 7, "melee", false)
-	bus.emit_combat_hit(0, 18, Vector2.ONE, 101, 7, "melee", true)
-	bus.emit_combat_hit(0, 5, Vector2.ZERO, 202, 7, "ranged", false)
+	var melee_profile = {"expected_attack_damage": 15.0, "attack_cycle_seconds": 0.5, "theoretical_dps": 30.0}
+	bus.emit_combat_hit(0, 12, Vector2.ZERO, 101, 7, "melee", false, melee_profile)
+	bus.emit_combat_hit(0, 18, Vector2.ONE, 101, 7, "melee", true, melee_profile)
+	bus.emit_combat_hit(0, 5, Vector2.ZERO, 202, 7, "ranged", false, {"expected_attack_damage": 5.0, "attack_cycle_seconds": 0.25, "theoretical_dps": 20.0})
 	_assert(bus._pending_hits.size() == 2, "different attack sources must not share a batch")
 	for key in bus._pending_hits:
 		bus._pending_hits[key].last_msec -= 100
@@ -35,6 +36,7 @@ func _init() -> void:
 	_assert(int(melee.damage) == 30, "melee damage must be summed")
 	_assert(int(melee.hits) == 2, "melee hit count must be summed")
 	_assert(int(melee.kills) == 1, "melee kill count must be summed")
+	_assert(is_equal_approx(float(melee.theoretical_dps), 30.0), "theoretical DPS must survive aggregation")
 	print("DS5 vibration bus tests passed")
 	quit(0)
 
