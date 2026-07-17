@@ -274,6 +274,10 @@ var _spkr_retry_elapsed = 0.0
 const SPKR_RETRY_INTERVAL = 1.0
 var _capture = null
 var _capture_bus_idx = -1
+var _last_vibration_preview_msec = -1000
+var _last_speaker_preview_msec = -1000
+var _speaker_preview_pcm = PoolVector2Array()
+var _speaker_preview_mix_rate = 0
 
 const CONTEXT_MENU = "menu"
 const CONTEXT_SHOP = "shop"
@@ -375,6 +379,90 @@ func _reset_speaker_retry() -> void:
 func _clear_capture_buffer() -> void:
 	if _capture != null and _capture.has_method("clear_buffer"):
 		_capture.clear_buffer()
+
+
+func preview_setting(setting_key: String) -> void:
+	if setting_key == "speaker_enabled" or setting_key == "speaker_volume":
+		_preview_speaker()
+	elif setting_key == "enable_vibration" or setting_key.ends_with("_strength"):
+		_preview_vibration(setting_key)
+
+
+func _preview_vibration(setting_key: String) -> void:
+	if not _vibration_enabled:
+		stop_all_vibration()
+		return
+	var now = OS.get_ticks_msec()
+	if now - _last_vibration_preview_msec < 80:
+		return
+	_last_vibration_preview_msec = now
+	for device_id in Input.get_connected_joypads():
+		var mult = _get_preview_vibration_mult(setting_key, device_id)
+		Input.start_joy_vibration(device_id, clamp(0.22 * mult, 0.0, 1.0), clamp(0.45 * mult, 0.0, 1.0), 0.12)
+
+
+func _get_preview_vibration_mult(setting_key: String, device_id: int) -> float:
+	var context = CONTEXT_MENU
+	var detail = DETAIL_DEFAULT
+	if setting_key == "shop_strength":
+		context = CONTEXT_SHOP
+	elif setting_key.begins_with("battle_"):
+		context = CONTEXT_BATTLE
+		var detail_by_key = {
+			"battle_melee_strength": DETAIL_MELEE,
+			"battle_ranged_strength": DETAIL_RANGED,
+			"battle_fire_strength": DETAIL_FIRE,
+			"battle_explosion_strength": DETAIL_EXPLOSION,
+			"battle_damage_strength": DETAIL_PLAYER_DAMAGE,
+			"battle_landing_strength": DETAIL_LANDING,
+			"battle_notification_strength": DETAIL_NOTIFICATION,
+		}
+		detail = detail_by_key.get(setting_key, DETAIL_DEFAULT)
+	elif setting_key == "overall_strength" or setting_key == "enable_vibration" or setting_key.ends_with("controller_strength"):
+		return _intensity_mult * _get_controller_intensity_mult(device_id)
+	elif setting_key in ["steamdeck_strength", "dualsense_strength", "xbox_strength", "generic_strength"]:
+		return _intensity_mult * _get_controller_intensity_mult(device_id)
+	return _get_total_intensity_mult(context, detail, device_id)
+
+
+func _preview_speaker() -> void:
+	if not _speaker_enabled:
+		return
+	var now = OS.get_ticks_msec()
+	if now - _last_speaker_preview_msec < 120:
+		return
+	var nat = _get_native()
+	if nat == null:
+		return
+	var mix_rate = AudioServer.get_mix_rate()
+	if not _spkr_ready:
+		if not nat.ds5_mixer_open(0, mix_rate):
+			return
+		_spkr_ready = true
+		_reset_speaker_retry()
+	_last_speaker_preview_msec = now
+	_ensure_speaker_preview_pcm(mix_rate)
+	if not _speaker_preview_pcm.empty():
+		nat.ds5_mixer_write(0, _speaker_preview_pcm, _speaker_volume)
+		nat.ds5_mixer_flush(0, 0.08)
+
+
+func _ensure_speaker_preview_pcm(mix_rate: int) -> void:
+	if _speaker_preview_mix_rate == mix_rate and not _speaker_preview_pcm.empty():
+		return
+	_speaker_preview_mix_rate = mix_rate
+	_speaker_preview_pcm = PoolVector2Array()
+	var frame_count = int(float(mix_rate) * 0.08)
+	var attack_frames = max(1, int(float(mix_rate) * 0.006))
+	var release_frames = max(1, int(float(mix_rate) * 0.018))
+	for frame in range(frame_count):
+		var attack = min(1.0, float(frame) / float(attack_frames))
+		var release = min(1.0, float(frame_count - frame) / float(release_frames))
+		var envelope = min(attack, release)
+		var progress = float(frame) / float(max(1, frame_count - 1))
+		var frequency = lerp(660.0, 880.0, progress)
+		var sample = sin(TAU * frequency * float(frame) / float(mix_rate)) * 0.65 * envelope
+		_speaker_preview_pcm.append(Vector2(sample, sample))
 
 
 func _config_value(config: Dictionary, key: String, fallback):

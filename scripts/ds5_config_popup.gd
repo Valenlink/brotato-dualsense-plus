@@ -512,10 +512,10 @@ func _write_setting(def: Dictionary, value, save_now: bool = true) -> void:
 	mod_data.current_config.data = config
 
 	if save_now:
-		_save_and_apply()
+		_save_and_apply(str(def.key))
 
 
-func _save_and_apply() -> void:
+func _save_and_apply(preview_key: String = "") -> void:
 	var mod_data = _get_mod_data()
 	if mod_data == null or mod_data.current_config == null:
 		return
@@ -525,6 +525,8 @@ func _save_and_apply() -> void:
 	var manager = _get_manager()
 	if manager != null and manager.has_method("apply_config_data"):
 		manager.apply_config_data(mod_data.current_config.data)
+		if preview_key != "" and manager.has_method("preview_setting"):
+			manager.preview_setting(preview_key)
 
 
 func _update_value_label(def: Dictionary, raw_value: float) -> void:
