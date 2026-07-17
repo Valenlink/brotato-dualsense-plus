@@ -14,7 +14,7 @@
         "Audio",
         "Controller"
       ],
-      "description_rich": "为 PS5 DualSense、Steam Deck、Xbox 和通用手柄添加音效联动震动 / Adds sound-reactive vibration for PS5 DualSense, Steam Deck, Xbox, and generic controllers. 支持本地多人按玩家分配震动 / Includes per-player vibration routing in local co-op. 提供菜单、商店、战斗总强度，以及近战、远程、火焰、爆炸、受伤、落地、通知的分类强度 / Separate strength controls for menu, shop, battle, and battle sub-types for melee, ranged, fire, explosion, damage, landing, and notifications. 自带中英文双语配置页，无需依赖第三方 Mod Options / Includes a built-in Chinese/English config page, no third-party Mod Options required. DualSense 额外支持自适应灯条和手柄扬声器音效 / DualSense also gets adaptive lightbar and speaker audio.",
+      "description_rich": "为 PS5 DualSense、Steam Deck、Xbox 和通用手柄添加事件驱动震动 / Adds event-driven vibration for PS5 DualSense, Steam Deck, Xbox, and generic controllers. 支持本地多人按玩家分配震动 / Includes per-player vibration routing in local co-op. 提供菜单、商店、战斗总强度，以及近战、远程、火焰、爆炸、受伤、落地、通知的分类强度 / Separate strength controls for menu, shop, battle, and battle sub-types for melee, ranged, fire, explosion, damage, landing, and notifications. 自带中英文双语配置页，无需依赖第三方 Mod Options / Includes a built-in Chinese/English config page, no third-party Mod Options required. DualSense 额外支持自适应灯条和手柄扬声器音效 / DualSense also gets adaptive lightbar and speaker audio.",
       "optional_dependencies": [],
       "load_before": [],
       "incompatibilities": [],

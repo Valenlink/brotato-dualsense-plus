@@ -10,6 +10,7 @@ extends "res://entities/units/player/player.gd"
 const LOG_NAME = "wangerry-DualSensePlus"
 
 var _ds5_manager = null
+var _ds5_vibration_bus = null
 var _player_ext_ready = false
 var _player_log_count = 0
 
@@ -24,9 +25,9 @@ func _ready() -> void:
 
 func land() -> void:
 	.land()
-	var vm = _get_ds5_manager()
-	if vm != null and vm.has_method("trigger_parachute_landing"):
-		vm.trigger_parachute_landing(player_index)
+	var bus = _get_ds5_vibration_bus()
+	if bus != null and bus.has_method("emit_player_landing"):
+		bus.emit_player_landing(player_index)
 
 
 func _get_ds5_manager():
@@ -79,7 +80,9 @@ func take_damage(value: int, args) -> Array:
 
 	if dmg_taken > 0:
 		vm.lightbar_damage_flash(player_index)
-		vm.trigger_vibration(2, player_index, clamp(dmg_taken / 20.0, 0.3, 1.5))
+		var bus = _get_ds5_vibration_bus()
+		if bus != null and bus.has_method("emit_player_damage"):
+			bus.emit_player_damage(player_index, dmg_taken)
 		if current_stats.health <= 0:
 			vm.stop_all_vibration()
 
@@ -87,6 +90,15 @@ func take_damage(value: int, args) -> Array:
 		vm.lightbar_dodge_flash(player_index)
 
 	return result
+
+
+func _get_ds5_vibration_bus():
+	if _ds5_vibration_bus != null and is_instance_valid(_ds5_vibration_bus):
+		return _ds5_vibration_bus
+	var root = get_tree().root if get_tree() else null
+	if root != null:
+		_ds5_vibration_bus = root.get_node_or_null("ModLoader/wangerry-DualSensePlus/DS5VibrationBus")
+	return _ds5_vibration_bus
 
 
 func _on_InvincibilityTimer_timeout() -> void:

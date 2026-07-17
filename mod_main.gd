@@ -29,8 +29,9 @@ func _init() -> void:
 	# install_script_extension: take_over_path on game scripts
 	# Brotato 的 SoundManager 单例是在 ModLoader 初始化完成后才 auto-load 的，
 	# 所以 _init() 里调用 install_script_extension 能生效（已验证通过）
-	_install_extension("extensions/sound_manager_ext.gd", "SoundManager")
-	_install_extension("extensions/sound_manager_2d_ext.gd", "SoundManager2D")
+	_install_extension("extensions/unit_vibration_ext.gd", "Unit vibration bus")
+	_install_extension("extensions/weapon_vibration_ext.gd", "Weapon vibration bus")
+	_install_extension("extensions/menu_button_vibration_ext.gd", "Menu vibration bus")
 	_install_extension("extensions/player_ext.gd", "Player")
 
 
@@ -38,6 +39,7 @@ func _ready() -> void:
 	ModLoaderLog.info("DualSensePlus loaded.", LOG_NAME)
 	_ensure_default_config()
 	_add_ds5_vibration_manager()
+	_add_ds5_vibration_bus()
 	_add_ds5_settings_tab_manager()
 
 
@@ -83,6 +85,19 @@ func _add_ds5_settings_tab_manager() -> void:
 	node.set_script(script_res)
 	add_child(node)
 	ModLoaderLog.info("DS5SettingsTabManager added.", LOG_NAME)
+
+
+func _add_ds5_vibration_bus() -> void:
+	var script_path = mod_dir_path.plus_file("scripts/ds5_vibration_bus.gd")
+	var script_res = load(script_path)
+	if script_res == null:
+		ModLoaderLog.error("Failed to load vibration bus.", LOG_NAME)
+		return
+	var node = Node.new()
+	node.name = "DS5VibrationBus"
+	node.set_script(script_res)
+	add_child(node)
+	ModLoaderLog.info("DS5VibrationBus added.", LOG_NAME)
 
 
 func _ensure_default_config() -> void:

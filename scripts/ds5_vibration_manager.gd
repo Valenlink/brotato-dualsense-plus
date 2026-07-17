@@ -1292,6 +1292,44 @@ func _set_lightbar(device_id: int, r: float, g: float, b: float):
 
 
 func trigger_vibration(pattern: int, player_index: int = 0, mult: float = 1.0, detail: String = DETAIL_PLAYER_DAMAGE):
+	_trigger_vibration_for_player(pattern, player_index, mult, CONTEXT_BATTLE, detail)
+
+
+func trigger_bus_event(event_type: String, player_index: int, payload: Dictionary = {}) -> void:
+	if not _vibration_enabled:
+		return
+	if event_type == "menu_focus" or event_type == "menu_press":
+		var context = CONTEXT_SHOP if _is_shop_scene() else CONTEXT_MENU
+		var menu_mult = 1.0 if event_type == "menu_press" else 0.8
+		_trigger_vibration_for_player(Pattern.MENU_TICK, player_index, menu_mult, context, DETAIL_DEFAULT)
+	elif event_type == "weapon_attack":
+		var attack_detail = str(payload.get("detail", DETAIL_DEFAULT))
+		var base_damage = float(payload.get("base_damage", 0))
+		var attack_mult = clamp(0.25 + sqrt(max(0.0, base_damage)) / 24.0, 0.3, 0.75)
+		var attack_pattern = Pattern.SHORT_PULSE if attack_detail == DETAIL_MELEE else Pattern.BURST_FIRE
+		_trigger_vibration_for_player(attack_pattern, player_index, attack_mult, CONTEXT_BATTLE, attack_detail)
+	elif event_type == "combat_hit":
+		var hit_detail = str(payload.get("detail", DETAIL_DEFAULT))
+		var damage = float(payload.get("damage", 0))
+		var hits = int(payload.get("hits", 1))
+		var kills = int(payload.get("kills", 0))
+		var hit_mult = clamp(0.35 + sqrt(max(0.0, damage)) / 10.0 + min(max(0, hits - 1), 6) * 0.12 + min(kills, 3) * 0.12, 0.4, 1.8)
+		var hit_pattern = Pattern.MEDIUM_IMPACT
+		if hit_detail == DETAIL_EXPLOSION:
+			hit_pattern = Pattern.EXPLOSION
+		elif hit_detail == DETAIL_FIRE:
+			hit_pattern = Pattern.FLAME
+		elif hits >= 4 or damage >= 40.0:
+			hit_pattern = Pattern.HEAVY_IMPACT
+		_trigger_vibration_for_player(hit_pattern, player_index, hit_mult, CONTEXT_BATTLE, hit_detail)
+	elif event_type == "player_damage":
+		var damage_taken = float(payload.get("damage", 0))
+		_trigger_vibration_for_player(Pattern.MEDIUM_IMPACT, player_index, clamp(damage_taken / 20.0, 0.3, 1.5), CONTEXT_BATTLE, DETAIL_PLAYER_DAMAGE)
+	elif event_type == "player_landing":
+		trigger_parachute_landing(player_index)
+
+
+func _trigger_vibration_for_player(pattern: int, player_index: int, mult: float, context: String, detail: String) -> void:
 
 	if not _vibration_enabled: return
 
@@ -1299,12 +1337,12 @@ func trigger_vibration(pattern: int, player_index: int = 0, mult: float = 1.0, d
 
 	if d == null: return
 
-	var joypads = _get_joypads_for_player(player_index)
+	var joypads = _get_joypads_for_player(player_index) if player_index >= 0 else _get_target_joypads(context, false, null)
 	if joypads.empty():
 		return
 
 	for device_id in joypads:
-		var total_mult = _get_total_intensity_mult(CONTEXT_BATTLE, detail, device_id)
+		var total_mult = _get_total_intensity_mult(context, detail, device_id)
 		if _is_on_cooldown(device_id, d.strong * mult * total_mult): continue
 
 		var w = clamp(d.weak * mult * total_mult, 0.0, 1.0)
