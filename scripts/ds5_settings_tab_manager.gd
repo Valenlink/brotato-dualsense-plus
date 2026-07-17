@@ -10,6 +10,7 @@ var _config_controller = null
 var _config_root = null
 var _last_navigation_warning = ""
 var _poll_elapsed = SETTINGS_POLL_INTERVAL_SECONDS
+var _tab_button_group = null
 
 
 func _ready() -> void:
@@ -30,11 +31,13 @@ func _poll_settings_menu() -> void:
 	if menu_options == null:
 		_settings_menu = null
 		_tab_container = null
+		_tab_button_group = null
 		return
 
 	if menu_options != _settings_menu:
 		_settings_menu = menu_options
 		_tab_container = null
+		_tab_button_group = null
 
 	if not is_instance_valid(_settings_menu) or not _settings_menu.is_visible_in_tree():
 		return
@@ -154,8 +157,13 @@ func _sync_tab_navigation(menu_options: Node, tab_container: TabContainer) -> vo
 
 	var audio_button = menu_options.get_node_or_null("Buttons/HBoxContainer2/Audio_but")
 	if audio_button != null and audio_button is Button and audio_button.group != null:
-		button.group = audio_button.group
-	button.toggle_mode = true
+		_tab_button_group = audio_button.group
+	elif _tab_button_group == null:
+		_tab_button_group = ButtonGroup.new()
+	for tab_button in buttons:
+		tab_button.toggle_mode = true
+		tab_button.group = _tab_button_group
+	_sync_button_selection(tab_container.current_tab, buttons)
 
 	if button_paths.size() != tab_container.get_child_count():
 		var warning = "[DS5] Settings navigation count mismatch: " + str(button_paths.size()) \
@@ -177,18 +185,35 @@ func _on_config_button_pressed() -> void:
 
 
 func _on_settings_tab_changed(tab_index: int) -> void:
-	var button_row = _settings_menu.get_node_or_null("Buttons/HBoxContainer2") if _settings_menu != null and is_instance_valid(_settings_menu) else null
+	call_deferred("_sync_button_selection_from_current_tab")
+	if _tab_container != null and is_instance_valid(_tab_container) and tab_index == _tab_container.get_child_count() - 1:
+		call_deferred("_focus_config_page")
+
+
+func _sync_button_selection_from_current_tab() -> void:
+	if _settings_menu == null or not is_instance_valid(_settings_menu):
+		return
+	if _tab_container == null or not is_instance_valid(_tab_container):
+		return
+	var button_row = _settings_menu.get_node_or_null("Buttons/HBoxContainer2")
 	if button_row == null:
 		return
-	var button = button_row.get_node_or_null("DualSensePlus_but")
-	if button == null or not (button is Button):
+	var buttons = []
+	for child in button_row.get_children():
+		if child is Button and child.visible and not child.disabled:
+			buttons.append(child)
+	_sync_button_selection(_tab_container.current_tab, buttons)
+
+
+func _sync_button_selection(tab_index: int, buttons: Array) -> void:
+	if tab_index < 0 or tab_index >= buttons.size():
 		return
-	button.text = _ui_text("震动设置", "Vibration Settings")
-	button.icon = load("res://items/characters/streamer/streamer_gamepad.png")
-	button.expand_icon = true
-	button.pressed = tab_index == _tab_container.get_child_count() - 1
-	if button.pressed:
-		call_deferred("_focus_config_page")
+	# Select the active member first so a ButtonGroup that disallows an empty
+	# selection releases the previously pressed button before we clear the rest.
+	buttons[tab_index].set_pressed_no_signal(true)
+	for index in range(buttons.size()):
+		if index != tab_index:
+			buttons[index].set_pressed_no_signal(false)
 
 
 func _ensure_config_controller() -> void:
