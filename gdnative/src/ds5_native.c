@@ -15,7 +15,7 @@
  *
  * Architecture: Godot's AudioEffectCapture delivers mixed stereo PCM
  * (PoolVector2Array).  We convert to mono int16, buffer in a ring, and
- * stream continuously to waveOut with double-buffered headers.  No
+ * stream continuously through a short bounded platform queue.  No
  * per-sound reset/write — waveOut is opened ONCE, like a AAA audio sink.
  */
 
@@ -203,7 +203,7 @@ static godot_variant m_set_lb(godot_object *o, void *md, void *ud,
  * and send to waveOut.
  * ================================================================ */
 #if defined(_WIN32)
-#define SPK_NUM_BUFFERS      16
+#define SPK_NUM_BUFFERS      4
 #define SPK_MAX_SAMPLES      16384
 #define SPK_DEVICE_RATE      48000
 
@@ -434,7 +434,7 @@ static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
 	return r;
 }
 #elif defined(__APPLE__)
-#define SPK_NUM_BUFFERS      16
+#define SPK_NUM_BUFFERS      4
 #define SPK_MAX_FRAMES       16384
 #define SPK_DEVICE_RATE      48000
 
@@ -782,7 +782,7 @@ static int _spk_try_open_pcm(const char *name) {
 		1,
 		SPK_DEVICE_RATE,
 		1,
-		250000
+		40000
 	);
 	if (err < 0) {
 		snd_pcm_close(_spk_dev);
