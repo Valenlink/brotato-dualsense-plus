@@ -278,6 +278,8 @@ var embedded_mode = false
 var _title_label = null
 var _first_focusable = null
 var _focusable_controls = []
+var _save_generation = 0
+const CONFIG_SAVE_DEBOUNCE_SECONDS = 0.2
 
 
 func _ready() -> void:
@@ -519,14 +521,33 @@ func _save_and_apply(preview_key: String = "") -> void:
 	var mod_data = _get_mod_data()
 	if mod_data == null or mod_data.current_config == null:
 		return
-	if not mod_data.current_config.save_to_file():
-		ModLoaderLog.error("[DS5] Failed to save config.", MOD_ID)
-		return
 	var manager = _get_manager()
 	if manager != null and manager.has_method("apply_config_data"):
 		manager.apply_config_data(mod_data.current_config.data)
 		if preview_key != "" and manager.has_method("preview_setting"):
 			manager.preview_setting(preview_key)
+	_schedule_config_save()
+
+
+func _schedule_config_save() -> void:
+	_save_generation += 1
+	var generation = _save_generation
+	var tree = Engine.get_main_loop()
+	if tree == null or not tree.has_method("create_timer"):
+		_persist_config_if_current(generation)
+		return
+	var timer = tree.create_timer(CONFIG_SAVE_DEBOUNCE_SECONDS, true)
+	timer.connect("timeout", self, "_persist_config_if_current", [generation])
+
+
+func _persist_config_if_current(generation: int) -> void:
+	if generation != _save_generation:
+		return
+	var mod_data = _get_mod_data()
+	if mod_data == null or mod_data.current_config == null:
+		return
+	if not mod_data.current_config.save_to_file():
+		ModLoaderLog.error("[DS5] Failed to save config.", MOD_ID)
 
 
 func _update_value_label(def: Dictionary, raw_value: float) -> void:
