@@ -5,6 +5,7 @@ extends Node
 const MOD_DIR = "wangerry-DualSensePlus"
 
 const LOG_NAME = "wangerry-DualSensePlus"
+const SPEAKER_PREVIEW_SOUND_PATH = "res://ui/sounds/button_focus.wav"
 
 
 
@@ -276,8 +277,7 @@ var _capture = null
 var _capture_bus_idx = -1
 var _last_vibration_preview_msec = -1000
 var _last_speaker_preview_msec = -1000
-var _speaker_preview_pcm = PoolVector2Array()
-var _speaker_preview_mix_rate = 0
+var _speaker_preview_player = null
 
 const CONTEXT_MENU = "menu"
 const CONTEXT_SHOP = "shop"
@@ -364,6 +364,8 @@ func apply_config_data(config: Dictionary) -> void:
 
 
 func _close_speaker_stream() -> void:
+	if _speaker_preview_player != null:
+		_speaker_preview_player.stop()
 	if _ds5_native != null and _native_ok and _ds5_native.has_method("ds5_mixer_close"):
 		_ds5_native.ds5_mixer_close(0)
 	_spkr_ready = false
@@ -441,28 +443,27 @@ func _preview_speaker() -> void:
 		_spkr_ready = true
 		_reset_speaker_retry()
 	_last_speaker_preview_msec = now
-	_ensure_speaker_preview_pcm(mix_rate)
-	if not _speaker_preview_pcm.empty():
-		nat.ds5_mixer_write(0, _speaker_preview_pcm, _speaker_volume)
-		nat.ds5_mixer_flush(0, 0.08)
+	var player = _get_speaker_preview_player()
+	if player != null:
+		player.stop()
+		player.pitch_scale = rand_range(0.8, 1.2)
+		player.play()
 
 
-func _ensure_speaker_preview_pcm(mix_rate: int) -> void:
-	if _speaker_preview_mix_rate == mix_rate and not _speaker_preview_pcm.empty():
-		return
-	_speaker_preview_mix_rate = mix_rate
-	_speaker_preview_pcm = PoolVector2Array()
-	var frame_count = int(float(mix_rate) * 0.08)
-	var attack_frames = max(1, int(float(mix_rate) * 0.006))
-	var release_frames = max(1, int(float(mix_rate) * 0.018))
-	for frame in range(frame_count):
-		var attack = min(1.0, float(frame) / float(attack_frames))
-		var release = min(1.0, float(frame_count - frame) / float(release_frames))
-		var envelope = min(attack, release)
-		var progress = float(frame) / float(max(1, frame_count - 1))
-		var frequency = lerp(660.0, 880.0, progress)
-		var sample = sin(TAU * frequency * float(frame) / float(mix_rate)) * 0.65 * envelope
-		_speaker_preview_pcm.append(Vector2(sample, sample))
+func _get_speaker_preview_player():
+	if _speaker_preview_player != null and is_instance_valid(_speaker_preview_player):
+		return _speaker_preview_player
+	var sound = load(SPEAKER_PREVIEW_SOUND_PATH)
+	if sound == null:
+		ModLoaderLog.warning("[DS5] Speaker preview sound is unavailable: " + SPEAKER_PREVIEW_SOUND_PATH, LOG_NAME)
+		return null
+	_speaker_preview_player = AudioStreamPlayer.new()
+	_speaker_preview_player.name = "SpeakerPreview"
+	_speaker_preview_player.bus = "Sound"
+	_speaker_preview_player.volume_db = -10.0
+	_speaker_preview_player.stream = sound
+	add_child(_speaker_preview_player)
+	return _speaker_preview_player
 
 
 func _config_value(config: Dictionary, key: String, fallback):
