@@ -61,8 +61,7 @@
 ├── extensions/
 │   ├── player_ext.gd              # Player 扩展：HP、受伤、闪避、落地
 │   ├── unit_vibration_ext.gd      # Unit 扩展：实际伤害事件
-│   ├── weapon_vibration_ext.gd    # Weapon 扩展：真实攻击事件
-│   └── menu_button_vibration_ext.gd # 菜单按钮事件
+│   └── weapon_vibration_ext.gd    # Weapon 扩展：真实攻击事件
 ├── scripts/
 │   ├── ds5_vibration_bus.gd       # 震动事件聚合与分发
 │   ├── ds5_haptic_library.gd      # 高级触觉振幅/频率包络
