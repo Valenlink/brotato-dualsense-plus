@@ -556,7 +556,11 @@ func _get_mod_data():
 
 
 func _get_manager():
-	var root = get_tree().root if get_tree() else null
+	# In embedded mode the controller object itself is not in SceneTree; only its
+	# generated UI root is reparented into MenuOptions. Use the main loop instead
+	# of Node.get_tree() so live settings can still reach the runtime manager.
+	var tree = Engine.get_main_loop()
+	var root = tree.root if tree != null else null
 	if root == null:
 		return null
 	return root.get_node_or_null("ModLoader/%s/DS5VibrationManager" % MOD_ID)

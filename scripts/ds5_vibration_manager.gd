@@ -339,13 +339,42 @@ func reload_config_from_mod_loader() -> void:
 	var mod_data = ModLoaderMod.get_mod_data("wangerry-DualSensePlus")
 	if mod_data == null or mod_data.current_config == null:
 		return
-	_apply_config(mod_data.current_config.data)
+	apply_config_data(mod_data.current_config.data)
 
 
 func apply_config_data(config: Dictionary) -> void:
 	if config == null:
 		return
+	var vibration_was_enabled = _vibration_enabled
+	var speaker_was_enabled = _speaker_enabled
 	_apply_config(config)
+
+	if vibration_was_enabled and not _vibration_enabled:
+		stop_all_vibration()
+
+	if speaker_was_enabled and not _speaker_enabled:
+		_close_speaker_stream()
+	elif not speaker_was_enabled and _speaker_enabled:
+		_reset_speaker_retry()
+		_clear_capture_buffer()
+
+
+func _close_speaker_stream() -> void:
+	if _ds5_native != null and _native_ok and _ds5_native.has_method("ds5_mixer_close"):
+		_ds5_native.ds5_mixer_close(0)
+	_spkr_ready = false
+	_reset_speaker_retry()
+	_clear_capture_buffer()
+
+
+func _reset_speaker_retry() -> void:
+	_spkr_retry_count = 0
+	_spkr_retry_elapsed = 0.0
+
+
+func _clear_capture_buffer() -> void:
+	if _capture != null and _capture.has_method("clear_buffer"):
+		_capture.clear_buffer()
 
 
 func _config_value(config: Dictionary, key: String, fallback):
