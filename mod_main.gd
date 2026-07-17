@@ -15,7 +15,6 @@ func _init() -> void:
 	_install_extension("extensions/sound_manager_ext.gd", "SoundManager")
 	_install_extension("extensions/sound_manager_2d_ext.gd", "SoundManager2D")
 	_install_extension("extensions/player_ext.gd", "Player")
-	_install_extension("extensions/ui_better_tab_container_ext.gd", "UIBetterTabContainer")
 
 
 func _ready() -> void:

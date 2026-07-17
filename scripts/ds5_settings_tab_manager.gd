@@ -7,6 +7,7 @@ var _settings_menu = null
 var _tab_container = null
 var _config_controller = null
 var _config_root = null
+var _last_navigation_warning = ""
 
 
 func _ready() -> void:
@@ -46,6 +47,8 @@ func _ensure_config_tab(menu_options: Node) -> void:
 
 	var existing_tab = tab_container.get_node_or_null("DualSensePlus")
 	if existing_tab != null and is_instance_valid(existing_tab):
+		_move_config_tab_last(tab_container, existing_tab)
+		_sync_tab_navigation(menu_options, tab_container)
 		_ensure_config_controller()
 		_load_config()
 		return
@@ -65,6 +68,7 @@ func _ensure_config_tab(menu_options: Node) -> void:
 	tab_container.add_child(tab)
 
 	tab_container.move_child(tab, tab_container.get_child_count() - 1)
+	_sync_tab_navigation(menu_options, tab_container)
 
 	_config_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_config_root.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -81,6 +85,9 @@ func _ensure_config_button(menu_options: Node, tab_container: Control) -> void:
 
 	var existing = button_row.get_node_or_null("DualSensePlus_but")
 	if existing != null and existing is Button:
+		_move_config_button_last(button_row, existing)
+		if not tab_container.is_connected("tab_changed", self, "_on_settings_tab_changed"):
+			tab_container.connect("tab_changed", self, "_on_settings_tab_changed")
 		return
 
 	var template_button = button_row.get_node_or_null("Accessibility_but")
@@ -105,10 +112,53 @@ func _ensure_config_button(menu_options: Node, tab_container: Control) -> void:
 		button.set_text(_ui_text("震动设置", "Vibration Settings"))
 	button.connect("pressed", self, "_on_config_button_pressed")
 	button_row.add_child(button)
-	button_row.move_child(button, button_row.get_node("empty_space_right").get_index())
+	_move_config_button_last(button_row, button)
 	if not tab_container.is_connected("tab_changed", self, "_on_settings_tab_changed"):
 		tab_container.connect("tab_changed", self, "_on_settings_tab_changed")
 	_on_settings_tab_changed(tab_container.current_tab)
+
+
+func _move_config_button_last(button_row: Control, button: Button) -> void:
+	var spacer = button_row.get_node_or_null("empty_space_right")
+	if spacer != null and button.get_index() != spacer.get_index() - 1:
+		button_row.move_child(button, spacer.get_index())
+
+
+func _move_config_tab_last(tab_container: TabContainer, tab: Control) -> void:
+	var last_index = tab_container.get_child_count() - 1
+	if tab.get_index() != last_index:
+		tab_container.move_child(tab, last_index)
+
+
+func _sync_tab_navigation(menu_options: Node, tab_container: TabContainer) -> void:
+	var better_tabs = menu_options.get_node_or_null("Buttons")
+	var button_row = menu_options.get_node_or_null("Buttons/HBoxContainer2")
+	var button = menu_options.get_node_or_null("Buttons/HBoxContainer2/DualSensePlus_but")
+	if better_tabs == null or button_row == null or button == null or not (button is Button):
+		return
+
+	var button_paths = []
+	var buttons = []
+	for child in button_row.get_children():
+		if child is Button and child.visible and not child.disabled:
+			button_paths.append(better_tabs.get_path_to(child))
+			buttons.append(child)
+	better_tabs.set("buttons_tab_np", button_paths)
+	better_tabs.set("buttons_tab", buttons)
+
+	var audio_button = menu_options.get_node_or_null("Buttons/HBoxContainer2/Audio_but")
+	if audio_button != null and audio_button is Button and audio_button.group != null:
+		button.group = audio_button.group
+	button.toggle_mode = true
+
+	if button_paths.size() != tab_container.get_child_count():
+		var warning = "[DS5] Settings navigation count mismatch: " + str(button_paths.size()) \
+			+ " buttons, " + str(tab_container.get_child_count()) + " tabs."
+		if warning != _last_navigation_warning:
+			ModLoaderLog.warning(warning, MOD_ID)
+			_last_navigation_warning = warning
+	else:
+		_last_navigation_warning = ""
 
 
 func _on_config_button_pressed() -> void:
