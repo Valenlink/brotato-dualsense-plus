@@ -26,9 +26,8 @@ var mod_dir_path = ""
 func _init() -> void:
 	mod_dir_path = ModLoaderMod.get_unpacked_dir().plus_file(MOD_DIR)
 
-	# install_script_extension: take_over_path on game scripts
-	# Brotato 的 SoundManager 单例是在 ModLoader 初始化完成后才 auto-load 的，
-	# 所以 _init() 里调用 install_script_extension 能生效（已验证通过）
+	# Script extensions must be registered during ModLoader initialization so
+	# derived game classes are reloaded against the event-driven hooks.
 	_install_extension("extensions/unit_vibration_ext.gd", "Unit vibration bus")
 	_install_extension("extensions/weapon_vibration_ext.gd", "Weapon vibration bus")
 	_install_extension("extensions/menu_button_vibration_ext.gd", "Menu vibration bus")

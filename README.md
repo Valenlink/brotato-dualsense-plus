@@ -4,18 +4,19 @@
 [![Brotato](https://img.shields.io/badge/Brotato-1.1.15.4-green)](https://store.steampowered.com/app/1942280/Brotato/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)]()
 
-为 Brotato 添加 PS5 DualSense 手柄的 **音效联动震动**、**自适应灯条**和 **手柄扬声器音效**支持。
+为 Brotato 添加 PS5 DualSense 手柄的 **事件驱动震动**、**自适应灯条**和 **手柄扬声器音效**支持。
 在设置页新增独立配置 tab，支持中文和英文。
 
 ## 功能
 
-### 🎮 音效联动震动
-- **60+ 游戏音效**映射到 12 种震动模式
-- **武器分类**：近战（锐利冲击感）、远程（BURST_FIRE 连射感）、火焰（FLAME 轻柔感）
+### 🎮 事件驱动震动
+- **独立震动总线**：震动由武器、实际伤害、玩家和 UI 事件触发，不再依赖音效文件名
+- **命中聚合**：同一次攻击命中的伤害、敌人数和击杀数合并计算；近战横扫命中一群敌人会产生更强反馈
+- **按玩家归属**：战斗事件携带真实 `player_index`，只震发起攻击或受到伤害的玩家手柄
+- **武器分类**：近战、远程、火焰和爆炸使用不同震动模式
 - **多阶段序列**：降落伞着陆、游泳着陆等定制序列
-- **2D 空间震动**：根据声源相对玩家的距离和方向计算左右马达强度
 - **智能冷却**：5ms 冷却 + 动态破冷却机制，防止震动堆叠
-- **直接伤害震动**：所有伤害类型都有震动反馈，强度按伤害量缩放
+- **直接伤害震动**：强度按实际伤害、命中数和击杀数缩放
 
 ### 💡 自适应灯条
 - **HP 颜色渐变**：满血绿色 → 半血黄色 → 低血红色
@@ -55,10 +56,12 @@
 ├── ds5_native.gdns/.gdnlib        # GDNative 绑定
 ├── extensions/
 │   ├── player_ext.gd              # Player 扩展：HP、受伤、闪避、落地
-│   ├── sound_manager_ext.gd       # SoundManager 扩展：音效震动触发
-│   └── sound_manager_2d_ext.gd    # SoundManager2D 扩展：2D 空间震动
+│   ├── unit_vibration_ext.gd      # Unit 扩展：实际伤害事件
+│   ├── weapon_vibration_ext.gd    # Weapon 扩展：真实攻击事件
+│   └── menu_button_vibration_ext.gd # 菜单按钮事件
 ├── scripts/
-│   └── ds5_vibration_manager.gd   # 核心：震动/灯条/扬声器管理
+│   ├── ds5_vibration_bus.gd       # 震动事件聚合与分发
+│   └── ds5_vibration_manager.gd   # 震动播放/灯条/扬声器管理
 └── gdnative/
     ├── Makefile                   # 编译脚本
     └── src/

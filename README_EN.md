@@ -4,18 +4,19 @@
 [![Brotato](https://img.shields.io/badge/Brotato-1.1.15.4-green)](https://store.steampowered.com/app/1942280/Brotato/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)]()
 
-Adds PS5 DualSense controller support to Brotato: **audio-reactive vibration**, **adaptive lightbar**, and **controller speaker audio**.
+Adds PS5 DualSense controller support to Brotato: **event-driven vibration**, **adaptive lightbar**, and **controller speaker audio**.
 Adds a dedicated settings tab with English and Chinese support.
 
 ## Features
 
-### 🎮 Audio-Reactive Vibration
-- **60+ game sound effects** mapped to 12 vibration patterns
-- **Weapon categorization**: Melee (sharp impact), Ranged (BURST_FIRE rapid-fire), Fire (FLAME gentle rumble)
+### 🎮 Event-Driven Vibration
+- **Independent vibration bus**: Weapon, real damage, player, and UI events drive vibration; sound filenames are no longer involved
+- **Hit aggregation**: Damage, enemy count, and kills from one attack are combined, so a melee sweep into a crowd produces a stronger impact
+- **Per-player ownership**: Combat events carry the real `player_index` and vibrate only the attacking or damaged player's controller
+- **Weapon categorization**: Melee, ranged, fire, and explosions use distinct vibration patterns
 - **Multi-stage sequences**: Parachute landing, swim landing, and more
-- **2D spatial vibration**: Stereo motor intensity based on sound source distance and direction from player
 - **Smart cooldown**: 5ms cooldown with dynamic bypass for priority vibrations
-- **Direct damage vibration**: Every hit triggers vibration, intensity scales with damage amount
+- **Direct damage vibration**: Feedback scales with actual damage, hit count, and kill count
 
 ### 💡 Adaptive Lightbar
 - **HP color gradient**: Green (full) → Yellow (half) → Red (low)
@@ -56,10 +57,12 @@ Adds a dedicated settings tab with English and Chinese support.
 ├── ds5_native.gdns/.gdnlib        # GDNative bindings
 ├── extensions/
 │   ├── player_ext.gd              # Player extension: HP, damage, dodge, landing
-│   ├── sound_manager_ext.gd       # SoundManager extension: vibration trigger
-│   └── sound_manager_2d_ext.gd    # SoundManager2D extension: 2D spatial vibration
+│   ├── unit_vibration_ext.gd      # Unit extension: actual damage events
+│   ├── weapon_vibration_ext.gd    # Weapon extension: real attack events
+│   └── menu_button_vibration_ext.gd # Menu button events
 ├── scripts/
-│   └── ds5_vibration_manager.gd   # Core: vibration/lightbar/speaker management
+│   ├── ds5_vibration_bus.gd       # Vibration event aggregation and routing
+│   └── ds5_vibration_manager.gd   # Vibration playback/lightbar/speaker
 └── gdnative/
     ├── Makefile                   # Build script
     └── src/
