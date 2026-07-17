@@ -12,11 +12,12 @@ Adds a dedicated settings tab with English and Chinese support.
 ### 🎮 Event-Driven Vibration
 - **Independent vibration bus**: Weapon, real damage, player, and UI events drive vibration; sound filenames are no longer involved
 - **Hit aggregation**: Damage, enemy count, and kills from one attack are combined, so a melee sweep into a crowd produces a stronger impact
+- **Progression normalization**: Theoretical DPS is derived from current damage, expected critical damage, projectile count, and the complete attack cycle. Impact follows the attack's realized damage share instead of a fixed threshold that breaks under late-game scaling
 - **Per-player ownership**: Combat events carry the real `player_index` and vibrate only the attacking or damaged player's controller
 - **Weapon categorization**: Melee, ranged, fire, and explosions use distinct vibration patterns
 - **Multi-stage sequences**: Parachute landing, swim landing, and more
 - **Smart cooldown**: 5ms cooldown with dynamic bypass for priority vibrations
-- **Direct damage vibration**: Feedback scales with actual damage, hit count, and kill count
+- **Direct damage vibration**: Feedback scales with DPS-normalized realized damage share, hit-count coefficient, and kill count
 
 ### 💡 Adaptive Lightbar
 - **HP color gradient**: Green (full) → Yellow (half) → Red (low)
