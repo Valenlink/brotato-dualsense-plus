@@ -6,6 +6,8 @@ const MOD_DIR = "wangerry-DualSensePlus"
 
 const LOG_NAME = "wangerry-DualSensePlus"
 const SPEAKER_PREVIEW_SOUND_PATH = "res://ui/sounds/button_focus.wav"
+const SPEAKER_CAPTURE_SECONDS = 0.03
+const SPEAKER_SILENCE_THRESHOLD = 0.00001
 
 
 
@@ -502,7 +504,7 @@ func _setup_capture():
 		return
 
 	_capture = AudioEffectCapture.new()
-	_capture.buffer_length = 0.05
+	_capture.buffer_length = SPEAKER_CAPTURE_SECONDS
 	AudioServer.add_bus_effect(bus_idx, _capture)
 	_capture_bus_idx = bus_idx
 
@@ -558,10 +560,17 @@ func _process(_delta):
 		var frames = _capture.get_frames_available()
 		if frames > 0:
 			var buffer = _capture.get_buffer(frames)
-			if buffer.size() > 0:
+			if buffer.size() > 0 and _speaker_volume > 0.0 and _speaker_buffer_has_signal(buffer):
 				nat.ds5_mixer_write(0, buffer, _speaker_volume)
 
 	nat.ds5_mixer_flush(0, _delta)
+
+
+func _speaker_buffer_has_signal(buffer: PoolVector2Array) -> bool:
+	for frame in buffer:
+		if abs(frame.x) > SPEAKER_SILENCE_THRESHOLD or abs(frame.y) > SPEAKER_SILENCE_THRESHOLD:
+			return true
+	return false
 
 
 func _match_sound_path(path: String):
