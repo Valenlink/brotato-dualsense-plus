@@ -11,7 +11,6 @@ var _config_controller = null
 var _config_root = null
 var _last_navigation_warning = ""
 var _poll_elapsed = SETTINGS_POLL_INTERVAL_SECONDS
-var _tab_button_group = null
 
 
 func _ready() -> void:
@@ -32,13 +31,11 @@ func _poll_settings_menu() -> void:
 	if menu_options == null:
 		_settings_menu = null
 		_tab_container = null
-		_tab_button_group = null
 		return
 
 	if menu_options != _settings_menu:
 		_settings_menu = menu_options
 		_tab_container = null
-		_tab_button_group = null
 
 	if not is_instance_valid(_settings_menu) or not _settings_menu.is_visible_in_tree():
 		return
@@ -57,7 +54,6 @@ func _ensure_config_tab(menu_options: Node) -> void:
 
 	var existing_tab = tab_container.get_node_or_null("DualSensePlus")
 	if existing_tab != null and is_instance_valid(existing_tab):
-		_move_config_tab_last(tab_container, existing_tab)
 		_sync_tab_navigation(menu_options, tab_container)
 		_ensure_config_controller()
 		_load_config()
@@ -77,7 +73,6 @@ func _ensure_config_tab(menu_options: Node) -> void:
 	tab.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tab_container.add_child(tab)
 
-	tab_container.move_child(tab, tab_container.get_child_count() - 1)
 	_sync_tab_navigation(menu_options, tab_container)
 
 	_config_root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -96,7 +91,9 @@ func _ensure_config_button(menu_options: Node, tab_container: Control) -> void:
 	var existing = button_row.get_node_or_null("DualSensePlus_but")
 	if existing != null and existing is Button:
 		_apply_config_button_content(existing, menu_options)
-		_move_config_button_last(button_row, existing)
+		var existing_audio_button = button_row.get_node_or_null("Audio_but")
+		if existing_audio_button != null and existing_audio_button is Button:
+			existing.group = existing_audio_button.group
 		if not tab_container.is_connected("tab_changed", self, "_on_settings_tab_changed"):
 			tab_container.connect("tab_changed", self, "_on_settings_tab_changed")
 		return
@@ -106,17 +103,22 @@ func _ensure_config_button(menu_options: Node, tab_container: Control) -> void:
 		ModLoaderLog.warning("[DS5] Can't add config button: template button missing.", MOD_ID)
 		return
 
-	var button = Button.new()
+	# Match Mod Options' integration model: duplicate an original tab button so
+	# theme, script, focus sounds, and the original ButtonGroup are preserved.
+	# Exclude DUPLICATE_SIGNALS (flag value 1); this button gets its own handler.
+	var button = template_button.duplicate(14)
 	button.name = "DualSensePlus_but"
-	button.toggle_mode = true
-	button.focus_mode = Control.FOCUS_ALL
-	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_copy_button_visuals(template_button, button)
 	_apply_config_button_content(button, menu_options)
 	button.connect("pressed", self, "_on_config_button_pressed")
-	button_row.add_child(button)
-	_move_config_button_last(button_row, button)
+	var right_spacer = button_row.get_node_or_null("empty_space_right")
+	if right_spacer != null and right_spacer.get_index() > 0:
+		var insertion_anchor = button_row.get_child(right_spacer.get_index() - 1)
+		button_row.add_child_below_node(insertion_anchor, button)
+	else:
+		button_row.add_child(button)
+	var audio_button = button_row.get_node_or_null("Audio_but")
+	if audio_button != null and audio_button is Button:
+		button.group = audio_button.group
 	if not tab_container.is_connected("tab_changed", self, "_on_settings_tab_changed"):
 		tab_container.connect("tab_changed", self, "_on_settings_tab_changed")
 	_on_settings_tab_changed(tab_container.current_tab)
@@ -130,18 +132,6 @@ func _apply_config_button_content(button: Button, menu_options: Node) -> void:
 	else:
 		button.icon = load(CONFIG_TAB_ICON_PATH)
 	button.expand_icon = true
-
-
-func _move_config_button_last(button_row: Control, button: Button) -> void:
-	var spacer = button_row.get_node_or_null("empty_space_right")
-	if spacer != null and button.get_index() != spacer.get_index() - 1:
-		button_row.move_child(button, spacer.get_index())
-
-
-func _move_config_tab_last(tab_container: TabContainer, tab: Control) -> void:
-	var last_index = tab_container.get_child_count() - 1
-	if tab.get_index() != last_index:
-		tab_container.move_child(tab, last_index)
 
 
 func _sync_tab_navigation(menu_options: Node, tab_container: TabContainer) -> void:
@@ -160,16 +150,6 @@ func _sync_tab_navigation(menu_options: Node, tab_container: TabContainer) -> vo
 	better_tabs.set("buttons_tab_np", button_paths)
 	better_tabs.set("buttons_tab", buttons)
 
-	var audio_button = menu_options.get_node_or_null("Buttons/HBoxContainer2/Audio_but")
-	if audio_button != null and audio_button is Button and audio_button.group != null:
-		_tab_button_group = audio_button.group
-	elif _tab_button_group == null:
-		_tab_button_group = ButtonGroup.new()
-	for tab_button in buttons:
-		tab_button.toggle_mode = true
-		tab_button.group = _tab_button_group
-	_sync_button_selection(tab_container.current_tab, buttons)
-
 	if button_paths.size() != tab_container.get_child_count():
 		var warning = "[DS5] Settings navigation count mismatch: " + str(button_paths.size()) \
 			+ " buttons, " + str(tab_container.get_child_count()) + " tabs."
@@ -183,42 +163,18 @@ func _sync_tab_navigation(menu_options: Node, tab_container: TabContainer) -> vo
 func _on_config_button_pressed() -> void:
 	if _tab_container == null or not is_instance_valid(_tab_container):
 		return
-	var target = _tab_container.get_child_count() - 1
-	if target >= 0:
-		_tab_container.current_tab = target
+	var config_tab = _tab_container.get_node_or_null("DualSensePlus")
+	if config_tab != null:
+		_tab_container.current_tab = config_tab.get_index()
 		call_deferred("_focus_config_page")
 
 
 func _on_settings_tab_changed(tab_index: int) -> void:
-	call_deferred("_sync_button_selection_from_current_tab")
-	if _tab_container != null and is_instance_valid(_tab_container) and tab_index == _tab_container.get_child_count() - 1:
-		call_deferred("_focus_config_page")
-
-
-func _sync_button_selection_from_current_tab() -> void:
-	if _settings_menu == null or not is_instance_valid(_settings_menu):
-		return
 	if _tab_container == null or not is_instance_valid(_tab_container):
 		return
-	var button_row = _settings_menu.get_node_or_null("Buttons/HBoxContainer2")
-	if button_row == null:
-		return
-	var buttons = []
-	for child in button_row.get_children():
-		if child is Button and child.visible and not child.disabled:
-			buttons.append(child)
-	_sync_button_selection(_tab_container.current_tab, buttons)
-
-
-func _sync_button_selection(tab_index: int, buttons: Array) -> void:
-	if tab_index < 0 or tab_index >= buttons.size():
-		return
-	# Select the active member first so a ButtonGroup that disallows an empty
-	# selection releases the previously pressed button before we clear the rest.
-	buttons[tab_index].set_pressed_no_signal(true)
-	for index in range(buttons.size()):
-		if index != tab_index:
-			buttons[index].set_pressed_no_signal(false)
+	var config_tab = _tab_container.get_node_or_null("DualSensePlus")
+	if config_tab != null and tab_index == config_tab.get_index():
+		call_deferred("_focus_config_page")
 
 
 func _ensure_config_controller() -> void:
@@ -272,17 +228,6 @@ func _get_ui_language_code() -> String:
 	if language.begins_with("zh"):
 		return "zh"
 	return "en"
-
-
-func _copy_button_visuals(source: Control, target: Control) -> void:
-	for style_name in ["normal", "hover", "pressed", "disabled", "focus"]:
-		if source.has_stylebox(style_name):
-			target.add_stylebox_override(style_name, source.get_stylebox(style_name).duplicate())
-	for color_name in ["font_color", "font_color_hover", "font_color_pressed", "font_color_disabled", "font_color_focus", "font_color_hover_pressed"]:
-		if source.has_color(color_name):
-			target.add_color_override(color_name, source.get_color(color_name))
-	if source.has_font("font"):
-		target.add_font_override("font", source.get_font("font"))
 
 
 func _focus_config_page() -> void:
