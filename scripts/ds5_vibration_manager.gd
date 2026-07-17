@@ -10,7 +10,7 @@ const HAPTIC_LIBRARY_PATH = "res://mods-unpacked/wangerry-DualSensePlus/scripts/
 
 
 
-enum Pattern { MENU_TICK, SHORT_PULSE, MEDIUM_IMPACT, HEAVY_IMPACT, RAMP_UP, LOW_RUMBLE, EXPLOSION, RHYTHMIC, NOTIFICATION, BURST_FIRE, FLAME, PARACHUTE_LANDING, SWIM_LANDING }
+enum Pattern { MENU_TICK, SHORT_PULSE, MEDIUM_IMPACT, HEAVY_IMPACT, RAMP_UP, LOW_RUMBLE, EXPLOSION, RHYTHMIC, NOTIFICATION, BURST_FIRE, FLAME, PARACHUTE_LANDING, SWIM_LANDING, CROWD_IMPACT, KILL_IMPACT }
 
 
 
@@ -37,6 +37,10 @@ var PATTERN_DEFS = {
 	Pattern.BURST_FIRE:     {"weak": 0.15, "strong": 0.25, "duration": 0.015},
 
 	Pattern.FLAME:          {"weak": 0.05, "strong": 0.1, "duration": 0.08},
+
+	Pattern.CROWD_IMPACT:   {"weak": 0.35, "strong": 0.85, "duration": 0.13},
+
+	Pattern.KILL_IMPACT:    {"weak": 0.4, "strong": 0.95, "duration": 0.16},
 
 }
 
@@ -312,6 +316,18 @@ const DETAIL_EXPLOSION = "explosion"
 const DETAIL_PLAYER_DAMAGE = "player_damage"
 const DETAIL_LANDING = "landing"
 const DETAIL_NOTIFICATION = "notification"
+
+# These sounds already have precise event-driven ownership. Ignoring them in
+# the legacy bridge prevents an attack, hit, landing, or UI action from being
+# emitted twice while retaining v1's countdown, hurt, dodge, wave, pickup and
+# special-event coverage.
+const BUS_OWNED_SOUND_KEYWORDS = [
+	"button_press", "button_focus", "inventory_element_focus",
+	"whoosh_weapon", "whoosh_swish", "gun_", "bow_crossbow",
+	"weapon_fun_", "taser", "fireball_impact_burn", "flame_ignite",
+	"fire 5 (dps)", "explosion_small", "flesh_explosion",
+	"vorpal_one_shot", "landmine", "parachute", "swim_landing",
+]
 
 
 func _ready():
@@ -776,6 +792,14 @@ func trigger_vibration_by_sound(sound_path: String, is_2d: bool, position = null
 			_trigger_rhythmic(device_id, w, s)
 		if "end_wave" in sound_path.to_lower():
 			lightbar_reset(0)
+
+
+func trigger_supplemental_vibration_by_sound(sound_path: String, is_2d: bool, position = null) -> void:
+	var lower = sound_path.to_lower()
+	for keyword in BUS_OWNED_SOUND_KEYWORDS:
+		if keyword in lower:
+			return
+	trigger_vibration_by_sound(sound_path, is_2d, position)
 
 
 func _get_sound_context(sound_path: String, cfg: Dictionary) -> String:
@@ -1387,15 +1411,20 @@ func trigger_bus_event(event_type: String, player_index: int, payload: Dictionar
 		var theoretical_dps = max(0.01, float(payload.get("theoretical_dps", damage)))
 		var attack_cycle = max(0.01, float(payload.get("attack_cycle_seconds", 1.0)))
 		var damage_share = damage / max(1.0, theoretical_dps * attack_cycle)
-		var hit_count_coeff = 1.0 + (log(max(1, hits)) / log(2.0)) * 0.12
-		var kill_coeff = 1.0 + min(kills, 5) * 0.08
-		var impact_score = pow(max(0.01, damage_share), 0.45) * hit_count_coeff * kill_coeff
-		var hit_mult = clamp(0.22 + 0.78 * impact_score, 0.25, 2.4)
+		var hit_count_coeff = 1.0 + (log(max(1, hits)) / log(2.0)) * 0.24
+		var kill_coeff = 1.0 + sqrt(max(0, kills)) * 0.14
+		var impact_score = pow(max(0.01, damage_share), 0.42) * hit_count_coeff * kill_coeff
+		var hit_mult = clamp(0.2 + 0.8 * impact_score, 0.25, 2.8)
 		var hit_pattern = Pattern.MEDIUM_IMPACT
 		if hit_detail == DETAIL_EXPLOSION:
 			hit_pattern = Pattern.EXPLOSION
 		elif hit_detail == DETAIL_FIRE:
 			hit_pattern = Pattern.FLAME
+			hit_mult *= 0.85
+		elif kills > 0:
+			hit_pattern = Pattern.KILL_IMPACT
+		elif hits >= 3:
+			hit_pattern = Pattern.CROWD_IMPACT
 		elif impact_score >= 1.25:
 			hit_pattern = Pattern.HEAVY_IMPACT
 		_trigger_vibration_for_player(hit_pattern, player_index, hit_mult, CONTEXT_BATTLE, hit_detail, payload.get("position", null))
@@ -1523,6 +1552,10 @@ func _get_advanced_haptic_pattern_name(pattern: int) -> String:
 			return "flame"
 		Pattern.PARACHUTE_LANDING, Pattern.SWIM_LANDING:
 			return "landing"
+		Pattern.CROWD_IMPACT:
+			return "crowd_impact"
+		Pattern.KILL_IMPACT:
+			return "kill_impact"
 	return "medium_impact"
 
 
@@ -1534,6 +1567,10 @@ func _get_advanced_haptic_pitch(pattern: int) -> float:
 			return 1.10
 		Pattern.HEAVY_IMPACT:
 			return 0.82
+		Pattern.CROWD_IMPACT:
+			return 0.88
+		Pattern.KILL_IMPACT:
+			return 0.78
 		Pattern.EXPLOSION:
 			return 0.72
 		Pattern.LOW_RUMBLE:
