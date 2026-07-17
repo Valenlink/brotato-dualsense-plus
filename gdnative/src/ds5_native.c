@@ -1090,10 +1090,12 @@ static int _set_audio_haptics_mode(int did, int enabled) {
 	int slot = _open_ds(did);
 	if (slot < 0) return 0;
 	if (!enabled && !audio_haptics_mode_enabled[slot]) return 1;
-	/* 0xFC selects native audio haptics; 0xFF restores compatible rumble.
-	   Send the mode once, then return valid_flag0 to zero so later lightbar
-	   reports cannot overwrite haptics or SDL rumble with zero motor bytes. */
-	ds_led[slot][1] = enabled ? 0xFC : 0xFF;
+	/* Only touch the two vibration mode bits. The old 0xFC/0xFF masks also
+	   marked speaker volume and audio routing as valid while their cached
+	   Windows values were zero, muting the controller speaker on first impact.
+	   Bit 0 with zero motors lets compatible rumble finish and returns to
+	   native audio haptics; bits 0+1 select compatible rumble explicitly. */
+	ds_led[slot][1] = enabled ? 0x01 : 0x03;
 	ds_led[slot][3] = 0;
 	ds_led[slot][4] = 0;
 	_led_send(slot);
