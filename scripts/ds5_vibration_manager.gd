@@ -6,6 +6,7 @@ const MOD_DIR = "wangerry-DualSensePlus"
 
 const LOG_NAME = "wangerry-DualSensePlus"
 const SPEAKER_PREVIEW_SOUND_PATH = "res://ui/sounds/button_focus.wav"
+const HAPTIC_LIBRARY_PATH = "res://mods-unpacked/wangerry-DualSensePlus/scripts/ds5_haptic_library.gd"
 
 
 
@@ -242,6 +243,7 @@ var _controller_steamdeck_mult = 1.8
 var _controller_dualsense_mult = 1.0
 var _controller_xbox_mult = 1.1
 var _controller_generic_mult = 1.0
+var _advanced_haptics_enabled = true
 
 var _speaker_enabled = true
 
@@ -268,6 +270,9 @@ var _ds5_native = null
 var _native_ok = false
 
 var _native_tried = false
+var _advanced_haptics_available = false
+var _advanced_haptics_retry_after = {}
+var _haptic_library = null
 
 var _spkr_ready = false
 var _spkr_retry_count = 0
@@ -351,6 +356,7 @@ func _apply_config(config: Dictionary) -> void:
 	_controller_dualsense_mult = float(_config_value_multi(config, ["dualsense_strength", "controller_dualsense_intensity"], 1.0))
 	_controller_xbox_mult = float(_config_value_multi(config, ["xbox_strength", "controller_xbox_intensity"], 1.1))
 	_controller_generic_mult = float(_config_value_multi(config, ["generic_strength", "controller_generic_intensity"], 1.0))
+	_advanced_haptics_enabled = bool(_config_value(config, "advanced_haptics_enabled", true))
 	_speaker_enabled = bool(_config_value(config, "speaker_enabled", true))
 	_speaker_volume = float(_config_value(config, "speaker_volume", 0.15))
 	_lightbar_enabled = bool(_config_value(config, "lightbar_enabled", true))
@@ -368,6 +374,7 @@ func apply_config_data(config: Dictionary) -> void:
 		return
 	var vibration_was_enabled = _vibration_enabled
 	var speaker_was_enabled = _speaker_enabled
+	var advanced_haptics_was_enabled = _advanced_haptics_enabled
 	_apply_config(config)
 
 	if vibration_was_enabled and not _vibration_enabled:
@@ -378,6 +385,14 @@ func apply_config_data(config: Dictionary) -> void:
 	elif not speaker_was_enabled and _speaker_enabled:
 		_reset_speaker_retry()
 		_clear_capture_buffer()
+
+	if advanced_haptics_was_enabled and not _advanced_haptics_enabled:
+		if _ds5_native != null and _native_ok and _ds5_native.has_method("ds5_haptics_close"):
+			_ds5_native.ds5_haptics_close(-1)
+		_advanced_haptics_available = false
+		_advanced_haptics_retry_after.clear()
+	elif not advanced_haptics_was_enabled and _advanced_haptics_enabled:
+		_try_open_advanced_haptics()
 
 
 func _close_speaker_stream() -> void:
@@ -403,7 +418,7 @@ func _clear_capture_buffer() -> void:
 func preview_setting(setting_key: String) -> void:
 	if setting_key == "speaker_enabled" or setting_key == "speaker_volume":
 		_preview_speaker()
-	elif setting_key == "enable_vibration" or setting_key.ends_with("_strength"):
+	elif setting_key == "enable_vibration" or setting_key == "advanced_haptics_enabled" or setting_key.ends_with("_strength"):
 		_preview_vibration(setting_key)
 
 
@@ -417,7 +432,25 @@ func _preview_vibration(setting_key: String) -> void:
 	_last_vibration_preview_msec = now
 	for device_id in Input.get_connected_joypads():
 		var mult = _get_preview_vibration_mult(setting_key, device_id)
-		Input.start_joy_vibration(device_id, clamp(0.22 * mult, 0.0, 1.0), clamp(0.45 * mult, 0.0, 1.0), 0.12)
+		var preview_pattern = _get_preview_haptic_pattern(setting_key)
+		if not _play_advanced_haptic(preview_pattern, mult, device_id, -1, null):
+			Input.start_joy_vibration(device_id, clamp(0.22 * mult, 0.0, 1.0), clamp(0.45 * mult, 0.0, 1.0), 0.12)
+
+
+func _get_preview_haptic_pattern(setting_key: String) -> int:
+	if setting_key == "battle_ranged_strength":
+		return Pattern.BURST_FIRE
+	if setting_key == "battle_fire_strength":
+		return Pattern.FLAME
+	if setting_key == "battle_explosion_strength":
+		return Pattern.EXPLOSION
+	if setting_key == "battle_landing_strength":
+		return Pattern.PARACHUTE_LANDING
+	if setting_key == "battle_notification_strength":
+		return Pattern.NOTIFICATION
+	if setting_key == "menu_strength" or setting_key == "shop_strength":
+		return Pattern.MENU_TICK
+	return Pattern.MEDIUM_IMPACT
 
 
 func _get_preview_vibration_mult(setting_key: String, device_id: int) -> float:
@@ -515,6 +548,24 @@ func _diag_check_native():
 				ModLoaderLog.info("[DS5] Speaker pre-opened at " + str(mix_rate) + " Hz", LOG_NAME)
 			else:
 				ModLoaderLog.warning("[DS5] Native library loaded, but the DualSense speaker could not be opened.", LOG_NAME)
+		_try_open_advanced_haptics()
+
+
+func _try_open_advanced_haptics() -> void:
+	if not _advanced_haptics_enabled or OS.get_name() != "Windows":
+		return
+	var nat = _get_native()
+	if nat == null or not nat.has_method("ds5_haptics_open"):
+		return
+	var opened_devices = 0
+	for device_id in Input.get_connected_joypads():
+		if _is_dualsense_device(device_id) and nat.ds5_haptics_open(device_id):
+			opened_devices += 1
+	_advanced_haptics_available = opened_devices > 0
+	if _advanced_haptics_available:
+		ModLoaderLog.info("[DS5-HAPTICS] WASAPI audio haptics ready for " + str(opened_devices) + " DualSense controller(s).", LOG_NAME)
+	else:
+		ModLoaderLog.warning("[DS5-HAPTICS] Four-channel DualSense endpoint unavailable; using compatibility vibration.", LOG_NAME)
 
 
 func _setup_capture():
@@ -534,6 +585,10 @@ func _setup_capture():
 
 func _exit_tree() -> void:
 	stop_all_vibration()
+
+	if _ds5_native != null and _native_ok and _ds5_native.has_method("ds5_haptics_close"):
+		_ds5_native.ds5_haptics_close(-1)
+	_advanced_haptics_available = false
 
 	if _ds5_native != null and _native_ok and _ds5_native.has_method("ds5_mixer_close"):
 		_ds5_native.ds5_mixer_close(0)
@@ -1027,13 +1082,24 @@ func _on_rhythmic_tick(timer: Timer, device_id: int, w: float, s: float, remaini
 func _trigger_sequence(pattern: int, mult: float, joypads: Array, context: String = CONTEXT_BATTLE, detail: String = DETAIL_DEFAULT):
 	if not SEQUENCE_DEFS.has(pattern):
 		return
+	var fallback_joypads = []
+	for candidate_device_id in joypads:
+		var device_id = int(candidate_device_id)
+		var total_mult = _get_total_intensity_mult(context, detail, device_id)
+		var player_index = _get_player_index_for_physical_joypad(device_id)
+		if _play_advanced_haptic(pattern, mult * total_mult, device_id, player_index, null):
+			_record_vibration_time(device_id, mult * total_mult)
+		else:
+			fallback_joypads.append(device_id)
+	if fallback_joypads.empty():
+		return
 	var stages = SEQUENCE_DEFS[pattern]
 	for stage in stages:
 		var t = Timer.new()
 		t.one_shot = true
 		t.wait_time = stage.delay
 		add_child(t)
-		t.connect("timeout", self, "_on_sequence_stage", [t, stage, mult, joypads, context, detail])
+		t.connect("timeout", self, "_on_sequence_stage", [t, stage, mult, fallback_joypads, context, detail])
 		t.start()
 
 
@@ -1238,7 +1304,12 @@ func _get_native():
 		"ds5_mixer_open",
 		"ds5_mixer_write",
 		"ds5_mixer_flush",
-		"ds5_mixer_close"
+		"ds5_mixer_close",
+		"ds5_haptics_open",
+		"ds5_haptics_is_available",
+		"ds5_haptics_play",
+		"ds5_haptics_stop",
+		"ds5_haptics_close"
 	]
 	var missing_methods = []
 	for method_name in required_methods:
@@ -1327,7 +1398,7 @@ func trigger_bus_event(event_type: String, player_index: int, payload: Dictionar
 			hit_pattern = Pattern.FLAME
 		elif impact_score >= 1.25:
 			hit_pattern = Pattern.HEAVY_IMPACT
-		_trigger_vibration_for_player(hit_pattern, player_index, hit_mult, CONTEXT_BATTLE, hit_detail)
+		_trigger_vibration_for_player(hit_pattern, player_index, hit_mult, CONTEXT_BATTLE, hit_detail, payload.get("position", null))
 	elif event_type == "player_damage":
 		var damage_taken = float(payload.get("damage", 0))
 		_trigger_vibration_for_player(Pattern.MEDIUM_IMPACT, player_index, clamp(damage_taken / 20.0, 0.3, 1.5), CONTEXT_BATTLE, DETAIL_PLAYER_DAMAGE)
@@ -1335,7 +1406,7 @@ func trigger_bus_event(event_type: String, player_index: int, payload: Dictionar
 		trigger_parachute_landing(player_index)
 
 
-func _trigger_vibration_for_player(pattern: int, player_index: int, mult: float, context: String, detail: String) -> void:
+func _trigger_vibration_for_player(pattern: int, player_index: int, mult: float, context: String, detail: String, position = null) -> void:
 
 	if not _vibration_enabled: return
 
@@ -1355,17 +1426,124 @@ func _trigger_vibration_for_player(pattern: int, player_index: int, mult: float,
 
 		var s = clamp(d.strong * mult * total_mult, 0.0, 1.0)
 
-		Input.start_joy_vibration(device_id, w, s, d.duration)
+		var played_advanced = _play_advanced_haptic(pattern, mult * total_mult, device_id, player_index, position)
+		if not played_advanced:
+			Input.start_joy_vibration(device_id, w, s, d.duration)
 
 		_record_vibration_time(device_id, s)
 
 
 
 func stop_all_vibration():
+	if _ds5_native != null and _native_ok and _ds5_native.has_method("ds5_haptics_stop"):
+		_ds5_native.ds5_haptics_stop(-1)
 
 	for device_id in Input.get_connected_joypads():
 
 		Input.stop_joy_vibration(device_id)
+
+
+func _play_advanced_haptic(pattern: int, intensity: float, device_id: int, player_index: int, position) -> bool:
+	if not _advanced_haptics_enabled or OS.get_name() != "Windows":
+		return false
+	if not _is_dualsense_device(device_id):
+		return false
+	var nat = _get_native()
+	if nat == null or not nat.has_method("ds5_haptics_is_available"):
+		return false
+	if not nat.ds5_haptics_is_available(device_id):
+		var now = OS.get_ticks_msec()
+		if now < int(_advanced_haptics_retry_after.get(device_id, 0)):
+			return false
+		_advanced_haptics_retry_after[device_id] = now + 5000
+		if not nat.ds5_haptics_open(device_id):
+			return false
+		_advanced_haptics_retry_after.erase(device_id)
+		_advanced_haptics_available = true
+	if _haptic_library == null:
+		var library_script = load(HAPTIC_LIBRARY_PATH)
+		if library_script != null:
+			_haptic_library = Reference.new()
+			_haptic_library.set_script(library_script)
+	if _haptic_library == null or not _haptic_library.has_method("get_pattern"):
+		return false
+	var pattern_name = _get_advanced_haptic_pattern_name(pattern)
+	var haptic_data = _haptic_library.get_pattern(pattern_name)
+	if haptic_data == null or not haptic_data.has("amplitude") or not haptic_data.has("frequency"):
+		return false
+	var pitch_scale = _get_advanced_haptic_pitch(pattern)
+	var stereo_gains = _get_advanced_haptic_stereo_gains(player_index, position)
+	return bool(nat.ds5_haptics_play(
+		device_id,
+		haptic_data.amplitude,
+		haptic_data.frequency,
+		clamp(intensity, 0.0, 1.35),
+		stereo_gains.left,
+		stereo_gains.right,
+		pitch_scale
+	))
+
+
+func _get_advanced_haptic_stereo_gains(player_index: int, position) -> Dictionary:
+	if player_index < 0 or position == null or typeof(position) != TYPE_VECTOR2:
+		return {"left": 1.0, "right": 1.0}
+	var player_position = _get_player_pos(player_index)
+	if player_position == null or typeof(player_position) != TYPE_VECTOR2:
+		return {"left": 1.0, "right": 1.0}
+	var pan = clamp((position.x - player_position.x) / 500.0, -1.0, 1.0)
+	return {
+		"left": sqrt((1.0 - pan) * 0.5) * 1.41421356,
+		"right": sqrt((1.0 + pan) * 0.5) * 1.41421356,
+	}
+
+
+func _get_advanced_haptic_pattern_name(pattern: int) -> String:
+	match pattern:
+		Pattern.MENU_TICK:
+			return "menu_tick"
+		Pattern.SHORT_PULSE:
+			return "short_pulse"
+		Pattern.MEDIUM_IMPACT:
+			return "medium_impact"
+		Pattern.HEAVY_IMPACT:
+			return "heavy_impact"
+		Pattern.RAMP_UP:
+			return "ramp_up"
+		Pattern.LOW_RUMBLE:
+			return "low_rumble"
+		Pattern.EXPLOSION:
+			return "explosion"
+		Pattern.RHYTHMIC:
+			return "rhythmic"
+		Pattern.NOTIFICATION:
+			return "notification"
+		Pattern.BURST_FIRE:
+			return "burst_fire"
+		Pattern.FLAME:
+			return "flame"
+		Pattern.PARACHUTE_LANDING, Pattern.SWIM_LANDING:
+			return "landing"
+	return "medium_impact"
+
+
+func _get_advanced_haptic_pitch(pattern: int) -> float:
+	match pattern:
+		Pattern.MENU_TICK, Pattern.NOTIFICATION, Pattern.SHORT_PULSE:
+			return 1.15
+		Pattern.BURST_FIRE:
+			return 1.10
+		Pattern.HEAVY_IMPACT:
+			return 0.82
+		Pattern.EXPLOSION:
+			return 0.72
+		Pattern.LOW_RUMBLE:
+			return 0.75
+	return 1.0
+
+
+func _is_dualsense_device(device_id: int) -> bool:
+	var joy_name = Input.get_joy_name(device_id).to_lower()
+	return "dualsense" in joy_name or "ps5" in joy_name or "playstation" in joy_name or "wireless controller" in joy_name
 
 
 func trigger_parachute_landing(player_index: int = 0):

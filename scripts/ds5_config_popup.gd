@@ -234,6 +234,17 @@ const SETTING_DEFS = [
 		"step": 1.0
 	},
 	{
+		"key": "advanced_haptics_enabled",
+		"legacy_key": "",
+		"type": "toggle",
+		"group": TAB_CONTROLLER,
+		"title_zh": "DualSense 高级触觉",
+		"title_en": "DualSense advanced haptics",
+		"desc_zh": "有线 Windows DualSense 使用独立四声道精细触觉，支持多手柄。",
+		"desc_en": "Use per-controller four-channel high-definition haptics on wired Windows DualSense controllers.",
+		"default": true
+	},
+	{
 		"key": "speaker_enabled",
 		"legacy_key": "",
 		"type": "toggle",

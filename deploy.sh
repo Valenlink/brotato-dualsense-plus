@@ -6,7 +6,7 @@ SCRIPT_DIR="$(pwd)"
 GODOT="${GODOT:-$SCRIPT_DIR/../brotatogether/.tools/godot36/Godot.app/Contents/MacOS/Godot}"
 MOD_NAME="wangerry-DualSensePlus"
 ZIP="$MOD_NAME.zip"
-MOD_FILES="mod_main.gd extensions/player_ext.gd extensions/unit_vibration_ext.gd extensions/weapon_vibration_ext.gd extensions/menu_button_vibration_ext.gd scripts/ds5_vibration_manager.gd scripts/ds5_vibration_bus.gd scripts/ds5_config_popup.gd scripts/ds5_settings_tab_manager.gd"
+MOD_FILES="mod_main.gd extensions/player_ext.gd extensions/unit_vibration_ext.gd extensions/weapon_vibration_ext.gd extensions/menu_button_vibration_ext.gd scripts/ds5_vibration_manager.gd scripts/ds5_vibration_bus.gd scripts/ds5_haptic_library.gd scripts/ds5_config_popup.gd scripts/ds5_settings_tab_manager.gd"
 REMOTE_HOST="${REMOTE_HOST:-ecs-user@wangerry.com}"
 REMOTE_PORT="${REMOTE_PORT:-27082}"
 REMOTE_BASE_DIR="${REMOTE_BASE_DIR:-/home/ecs-user/docker/nginx/data/brotato}"
@@ -58,7 +58,7 @@ echo "=== 3. package ==="
 rm -rf _build "$ZIP"
 mkdir -p "_build/mods-unpacked/$MOD_NAME/gdnative/build"
 
-cp mod_main.gd manifest.json ds5_native.gdnlib ds5_native.gdns "_build/mods-unpacked/$MOD_NAME/"
+cp mod_main.gd manifest.json ds5_native.gdnlib ds5_native.gdns THIRD_PARTY_NOTICES.md "_build/mods-unpacked/$MOD_NAME/"
 cp -r extensions scripts "_build/mods-unpacked/$MOD_NAME/"
 cp gdnative/build/libds5_native.dll "_build/mods-unpacked/$MOD_NAME/gdnative/build/" 2>/dev/null || true
 cp gdnative/build/libds5_native.dylib "_build/mods-unpacked/$MOD_NAME/gdnative/build/" 2>/dev/null || true
