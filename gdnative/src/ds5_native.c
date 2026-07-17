@@ -215,6 +215,13 @@ static int       _spk_src_rate = 48000;  /* Godot's mix rate */
 static WAVEHDR   _spk_hdr[SPK_NUM_BUFFERS];
 static int16_t  *_spk_buf[SPK_NUM_BUFFERS];
 static int       _spk_busy[SPK_NUM_BUFFERS];
+static uint64_t  _spk_submitted_frames = 0;
+static uint64_t  _spk_dropped_writes = 0;
+static uint64_t  _spk_prepare_errors = 0;
+static uint64_t  _spk_write_errors = 0;
+static uint64_t  _spk_played_wrap_base = 0;
+static uint32_t  _spk_last_played_raw = 0;
+static int       _spk_position_initialized = 0;
 
 static void _spk_close(void) {
 	if (_spk_dev != NULL) {
@@ -266,6 +273,13 @@ static int _spk_init(int src_rate) {
 	if (_spk_open) return 1;
 
 	_spk_src_rate = src_rate;
+	_spk_submitted_frames = 0;
+	_spk_dropped_writes = 0;
+	_spk_prepare_errors = 0;
+	_spk_write_errors = 0;
+	_spk_played_wrap_base = 0;
+	_spk_last_played_raw = 0;
+	_spk_position_initialized = 0;
 
 	if (!_spk_find_and_open()) return 0;
 
@@ -302,7 +316,10 @@ static int _spk_write(const float *stereo, int frames, float vol) {
 
 	int h = -1;
 	for (int i = 0; i < SPK_NUM_BUFFERS; i++) { if (!_spk_busy[i]) { h = i; break; } }
-	if (h < 0) return 0;
+	if (h < 0) {
+		_spk_dropped_writes++;
+		return 0;
+	}
 
 	/* Resample from src_rate to SPK_DEVICE_RATE */
 	double ratio = (double)SPK_DEVICE_RATE / (double)_spk_src_rate;
@@ -335,19 +352,45 @@ static int _spk_write(const float *stereo, int frames, float vol) {
 	_spk_hdr[h].lpData = (LPSTR)_spk_buf[h];
 	_spk_hdr[h].dwBufferLength = dst_frames * 2;
 	if (waveOutPrepareHeader(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+		_spk_prepare_errors++;
 		return 0;
 	}
 	if (waveOutWrite(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
+		_spk_write_errors++;
 		waveOutUnprepareHeader(_spk_dev, &_spk_hdr[h], sizeof(WAVEHDR));
 		return 0;
 	}
 	_spk_busy[h] = 1;
+	_spk_submitted_frames += (uint64_t)dst_frames;
 	return 1;
 }
 
 /* ---- internal: pump — just recycle finished buffers ---- */
 static void _spk_pump(void) {
 	if (_spk_open) _spk_recycle();
+}
+
+static uint64_t _spk_get_played_frames(void) {
+	if (!_spk_open || _spk_dev == NULL) return 0;
+	MMTIME position;
+	memset(&position, 0, sizeof(position));
+	position.wType = TIME_SAMPLES;
+	if (waveOutGetPosition(_spk_dev, &position, sizeof(position)) != MMSYSERR_NOERROR)
+		return _spk_played_wrap_base + _spk_last_played_raw;
+	uint32_t raw = position.u.sample;
+	if (_spk_position_initialized && raw < _spk_last_played_raw &&
+		_spk_last_played_raw - raw > 0x80000000U)
+		_spk_played_wrap_base += (1ULL << 32);
+	_spk_position_initialized = 1;
+	_spk_last_played_raw = raw;
+	return _spk_played_wrap_base + raw;
+}
+
+static int _spk_get_busy_buffer_count(void) {
+	int count = 0;
+	for (int i = 0; i < SPK_NUM_BUFFERS; i++)
+		if (_spk_busy[i]) count++;
+	return count;
 }
 
 /* ---- GDNative: ds5_mixer_open(device_id, sample_rate) -> bool ---- */
@@ -1025,6 +1068,40 @@ static godot_variant m_mx_close(godot_object *o, void *md, void *ud,
 }
 #endif
 
+/* Windows diagnostic counters. Stat ids:
+ * 0 submitted frames, 1 played frames, 2 queued frames, 3 busy buffers,
+ * 4 dropped writes, 5 prepare errors, 6 write errors. Other platforms return 0. */
+static godot_variant m_mx_get_stat(godot_object *o, void *md, void *ud,
+	int n, godot_variant **a)
+{
+	(void)o; (void)md; (void)ud;
+	int64_t value = 0;
+	if (n >= 1) {
+		int stat_id = (int)CORE->godot_variant_as_int(a[0]);
+#ifdef _WIN32
+		uint64_t played = 0;
+		switch (stat_id) {
+			case 0: value = (int64_t)_spk_submitted_frames; break;
+			case 1: value = (int64_t)_spk_get_played_frames(); break;
+			case 2:
+				played = _spk_get_played_frames();
+				value = (int64_t)(_spk_submitted_frames > played ? _spk_submitted_frames - played : 0);
+				break;
+			case 3: value = (int64_t)_spk_get_busy_buffer_count(); break;
+			case 4: value = (int64_t)_spk_dropped_writes; break;
+			case 5: value = (int64_t)_spk_prepare_errors; break;
+			case 6: value = (int64_t)_spk_write_errors; break;
+			default: break;
+		}
+#else
+		(void)stat_id;
+#endif
+	}
+	godot_variant r;
+	CORE->godot_variant_new_int(&r, value);
+	return r;
+}
+
 /* ================================================================
  * ds5_is_connected(device_id) -> bool
  * ================================================================ */
@@ -1088,6 +1165,8 @@ void GDN_EXPORT godot_nativescript_init(void *handle) {
 	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_flush", attr, m);
 	m.method = m_mx_close;
 	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_close", attr, m);
+	m.method = m_mx_get_stat;
+	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_mixer_get_stat", attr, m);
 	m.method = m_is_conn;
 	NS->godot_nativescript_register_method(handle, "DS5Native", "ds5_is_connected", attr, m);
 }

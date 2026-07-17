@@ -278,6 +278,23 @@ var _capture_bus_idx = -1
 var _last_vibration_preview_msec = -1000
 var _last_speaker_preview_msec = -1000
 var _speaker_preview_player = null
+var _audio_diag_elapsed = 0.0
+var _audio_diag_last_process_usec = 0
+var _audio_diag_max_process_gap_ms = 0.0
+var _audio_diag_read_frames_total = 0
+var _audio_diag_last_read_frames = 0
+var _audio_diag_last_pushed_frames = 0
+var _audio_diag_last_discarded_frames = 0
+var _audio_diag_probe_started_usec = 0
+
+const AUDIO_DIAG_STAT_SUBMITTED = 0
+const AUDIO_DIAG_STAT_PLAYED = 1
+const AUDIO_DIAG_STAT_QUEUED = 2
+const AUDIO_DIAG_STAT_BUSY = 3
+const AUDIO_DIAG_STAT_DROPPED = 4
+const AUDIO_DIAG_STAT_PREPARE_ERRORS = 5
+const AUDIO_DIAG_STAT_WRITE_ERRORS = 6
+const AUDIO_DIAG_PROBE_THRESHOLD = 0.0001
 
 const CONTEXT_MENU = "menu"
 const CONTEXT_SHOP = "shop"
@@ -447,6 +464,8 @@ func _preview_speaker() -> void:
 	if player != null:
 		player.stop()
 		player.pitch_scale = rand_range(0.8, 1.2)
+		if OS.get_name() == "Windows":
+			_audio_diag_probe_started_usec = OS.get_ticks_usec()
 		player.play()
 
 
@@ -529,6 +548,7 @@ func _exit_tree() -> void:
 
 
 func _process(_delta):
+	_audio_diag_track_process_gap()
 	_process_lightbar(_delta)
 
 	if not _speaker_enabled:
@@ -559,9 +579,88 @@ func _process(_delta):
 		if frames > 0:
 			var buffer = _capture.get_buffer(frames)
 			if buffer.size() > 0:
+				_audio_diag_read_frames_total += buffer.size()
+				_audio_diag_check_probe(buffer, AudioServer.get_mix_rate(), nat)
 				nat.ds5_mixer_write(0, buffer, _speaker_volume)
 
 	nat.ds5_mixer_flush(0, _delta)
+	_audio_diag_log_periodic(_delta, nat)
+
+
+func _audio_diag_track_process_gap() -> void:
+	if OS.get_name() != "Windows":
+		return
+	var now = OS.get_ticks_usec()
+	if _audio_diag_last_process_usec > 0:
+		var gap_ms = float(now - _audio_diag_last_process_usec) / 1000.0
+		_audio_diag_max_process_gap_ms = max(_audio_diag_max_process_gap_ms, gap_ms)
+	_audio_diag_last_process_usec = now
+
+
+func _audio_diag_check_probe(buffer: PoolVector2Array, mix_rate: int, nat) -> void:
+	if OS.get_name() != "Windows" or _audio_diag_probe_started_usec <= 0:
+		return
+	var first_signal_frame = -1
+	for index in range(buffer.size()):
+		var frame = buffer[index]
+		if abs(frame.x) >= AUDIO_DIAG_PROBE_THRESHOLD or abs(frame.y) >= AUDIO_DIAG_PROBE_THRESHOLD:
+			first_signal_frame = index
+			break
+	if first_signal_frame < 0:
+		return
+	var now = OS.get_ticks_usec()
+	var frames_behind_now = buffer.size() - first_signal_frame
+	var estimated_signal_usec = now - int(float(frames_behind_now) * 1000000.0 / float(max(1, mix_rate)))
+	var request_to_capture_ms = max(0.0, float(estimated_signal_usec - _audio_diag_probe_started_usec) / 1000.0)
+	var queued_frames = _audio_diag_native_stat(nat, AUDIO_DIAG_STAT_QUEUED)
+	var queued_ms = float(queued_frames) * 1000.0 / 48000.0
+	ModLoaderLog.info("[DS5-AUDIO-PROBE] request_to_capture_ms=" + str(stepify(request_to_capture_ms, 0.01)) \
+		+ " queue_before_ms=" + str(stepify(queued_ms, 0.01)) \
+		+ " block_frames=" + str(buffer.size()) \
+		+ " first_signal_frame=" + str(first_signal_frame) \
+		+ " max_process_gap_ms=" + str(stepify(_audio_diag_max_process_gap_ms, 0.01)), LOG_NAME)
+	_audio_diag_probe_started_usec = 0
+
+
+func _audio_diag_log_periodic(delta: float, nat) -> void:
+	if OS.get_name() != "Windows" or not nat.has_method("ds5_mixer_get_stat"):
+		return
+	_audio_diag_elapsed += delta
+	if _audio_diag_elapsed < 1.0:
+		return
+	_audio_diag_elapsed = 0.0
+	var pushed_frames = int(_capture.get_pushed_frames()) if _capture != null and _capture.has_method("get_pushed_frames") else 0
+	var discarded_frames = int(_capture.get_discarded_frames()) if _capture != null and _capture.has_method("get_discarded_frames") else 0
+	var available_frames = int(_capture.get_frames_available()) if _capture != null else 0
+	var submitted_frames = _audio_diag_native_stat(nat, AUDIO_DIAG_STAT_SUBMITTED)
+	var played_frames = _audio_diag_native_stat(nat, AUDIO_DIAG_STAT_PLAYED)
+	var queued_frames = _audio_diag_native_stat(nat, AUDIO_DIAG_STAT_QUEUED)
+	var queued_ms = float(queued_frames) * 1000.0 / 48000.0
+	ModLoaderLog.info("[DS5-AUDIO-DIAG] fps=" + str(Engine.get_frames_per_second()) \
+		+ " max_process_gap_ms=" + str(stepify(_audio_diag_max_process_gap_ms, 0.01)) \
+		+ " capture_available=" + str(available_frames) \
+		+ " capture_pushed_delta=" + str(pushed_frames - _audio_diag_last_pushed_frames) \
+		+ " capture_read_delta=" + str(_audio_diag_read_frames_total - _audio_diag_last_read_frames) \
+		+ " discarded_delta=" + str(discarded_frames - _audio_diag_last_discarded_frames) \
+		+ " discarded_total=" + str(discarded_frames) \
+		+ " submitted=" + str(submitted_frames) \
+		+ " played=" + str(played_frames) \
+		+ " queued_frames=" + str(queued_frames) \
+		+ " queued_ms=" + str(stepify(queued_ms, 0.01)) \
+		+ " busy=" + str(_audio_diag_native_stat(nat, AUDIO_DIAG_STAT_BUSY)) \
+		+ " dropped=" + str(_audio_diag_native_stat(nat, AUDIO_DIAG_STAT_DROPPED)) \
+		+ " prepare_errors=" + str(_audio_diag_native_stat(nat, AUDIO_DIAG_STAT_PREPARE_ERRORS)) \
+		+ " write_errors=" + str(_audio_diag_native_stat(nat, AUDIO_DIAG_STAT_WRITE_ERRORS)), LOG_NAME)
+	_audio_diag_last_pushed_frames = pushed_frames
+	_audio_diag_last_read_frames = _audio_diag_read_frames_total
+	_audio_diag_last_discarded_frames = discarded_frames
+	_audio_diag_max_process_gap_ms = 0.0
+
+
+func _audio_diag_native_stat(nat, stat_id: int) -> int:
+	if nat == null or not nat.has_method("ds5_mixer_get_stat"):
+		return 0
+	return int(nat.ds5_mixer_get_stat(stat_id))
 
 
 func _match_sound_path(path: String):
