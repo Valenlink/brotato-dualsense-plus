@@ -2,12 +2,14 @@ extends Node
 
 const MOD_ID = "wangerry-DualSensePlus"
 const CONFIG_UI_SCRIPT = "res://mods-unpacked/wangerry-DualSensePlus/scripts/ds5_config_popup.gd"
+const SETTINGS_POLL_INTERVAL_SECONDS = 0.2
 
 var _settings_menu = null
 var _tab_container = null
 var _config_controller = null
 var _config_root = null
 var _last_navigation_warning = ""
+var _poll_elapsed = SETTINGS_POLL_INTERVAL_SECONDS
 
 
 func _ready() -> void:
@@ -16,6 +18,10 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	_poll_elapsed += _delta
+	if _poll_elapsed < SETTINGS_POLL_INTERVAL_SECONDS:
+		return
+	_poll_elapsed = 0.0
 	_poll_settings_menu()
 
 
