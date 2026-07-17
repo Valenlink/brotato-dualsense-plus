@@ -62,7 +62,9 @@ Adds a dedicated settings tab with English and Chinese support.
 ├── extensions/
 │   ├── player_ext.gd              # Player extension: HP, damage, dodge, landing
 │   ├── unit_vibration_ext.gd      # Unit extension: actual damage events
-│   └── weapon_vibration_ext.gd    # Weapon extension: real attack events
+│   ├── weapon_vibration_ext.gd    # Weapon extension: real attack events
+│   ├── sound_manager_ext.gd       # Supplemental non-positional vibration events
+│   └── sound_manager_2d_ext.gd    # Supplemental positional vibration events
 ├── scripts/
 │   ├── ds5_vibration_bus.gd       # Vibration event aggregation and routing
 │   ├── ds5_haptic_library.gd      # Advanced amplitude/frequency envelopes
