@@ -11,6 +11,8 @@ Adds a dedicated settings tab with English and Chinese support.
 
 ### 🎮 Event-Driven Vibration
 - **Independent vibration bus**: Weapon, real damage, player, and UI events drive vibration; sound filenames are no longer involved
+- **Windows advanced haptics**: Each USB DualSense drives its left/right haptic actuators through its own four-channel WASAPI endpoint; multi-controller HID and audio interfaces are paired by Windows Container ID
+- **Detailed waveforms**: Menus, melee, firearms, flames, explosions, and landings use distinct amplitude/frequency envelopes instead of only changing two motor strengths
 - **Hit aggregation**: Damage, enemy count, and kills from one attack are combined, so a melee sweep into a crowd produces a stronger impact
 - **Progression normalization**: Theoretical DPS is derived from current damage, expected critical damage, projectile count, and the complete attack cycle. Impact follows the attack's realized damage share instead of a fixed threshold that breaks under late-game scaling
 - **Per-player ownership**: Combat events carry the real `player_index` and vibrate only the attacking or damaged player's controller
@@ -18,6 +20,7 @@ Adds a dedicated settings tab with English and Chinese support.
 - **Multi-stage sequences**: Parachute landing, swim landing, and more
 - **Smart cooldown**: 5ms cooldown with dynamic bypass for priority vibrations
 - **Direct damage vibration**: Feedback scales with DPS-normalized realized damage share, hit-count coefficient, and kill count
+- **Event positioning**: Hit events distribute haptic energy left/right relative to the player, fully decoupled from sound positioning
 
 ### 💡 Adaptive Lightbar
 - **HP color gradient**: Green (full) → Yellow (half) → Red (low)
@@ -63,11 +66,13 @@ Adds a dedicated settings tab with English and Chinese support.
 │   └── menu_button_vibration_ext.gd # Menu button events
 ├── scripts/
 │   ├── ds5_vibration_bus.gd       # Vibration event aggregation and routing
+│   ├── ds5_haptic_library.gd      # Advanced amplitude/frequency envelopes
 │   └── ds5_vibration_manager.gd   # Vibration playback/lightbar/speaker
 └── gdnative/
     ├── Makefile                   # Build script
     └── src/
-        └── ds5_native.c           # C layer: HID lightbar control + waveOut audio
+        ├── ds5_native.c           # C layer: HID lightbar + speaker audio
+        └── ds5_haptics_win.cpp    # Windows WASAPI 4-channel haptic synthesis
 ```
 
 ## Vibration Patterns
@@ -111,6 +116,7 @@ Linux builds now include speaker audio support via ALSA; Windows keeps using wav
 - **HID lightbar control**: 63-byte USB Output Report via hidapi
 - **WaveOut / ALSA streaming**: Windows uses waveOut, Linux uses ALSA, both without a ring buffer
 - **AudioEffectCapture**: Attached to game's "Sound" bus for engine-side mixing
+- **WASAPI shared mode**: Windows advanced haptics writes only the DualSense endpoint's rear-left/rear-right channels and leaves the existing controller-speaker path unchanged
 - **Script extensions**: Hook into game scripts via ModLoader's `install_script_extension`
 
 ## License
@@ -122,3 +128,4 @@ MIT
 - [Brotato ModLoader](https://github.com/GodotModding/mod-loader)
 - [hidapi](https://github.com/libusb/hidapi)
 - [Godot Engine](https://godotengine.org/)
+- [Nice Vibrations](https://github.com/iDreamsOfGame/NiceVibrations) haptic envelope samples (MIT; see `THIRD_PARTY_NOTICES.md`)
