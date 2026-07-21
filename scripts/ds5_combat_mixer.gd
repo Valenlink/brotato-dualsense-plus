@@ -12,6 +12,8 @@ const MAX_FOREGROUND_ENERGY = 2.35
 const MAX_GROUP_PEAKS = 3
 const MAX_OVERLAPPING_FOREGROUND = 2
 const MAX_OVERLAPPING_RENDERED = 6
+const MELEE_ANCHOR_WINDOW_MS = 120
+const MELEE_ANCHOR_MAX_ENERGY = 0.72
 
 var _players = {}
 
@@ -20,15 +22,17 @@ func reset() -> void:
 	_players.clear()
 
 
-func register_weapon(player_index: int, source_id: int, family: String, theoretical_dps: float, now_msec: int = -1) -> void:
+func register_weapon(player_index: int, source_id: int, family: String, theoretical_dps: float, now_msec: int = -1, detail: String = "") -> void:
 	if player_index < 0 or source_id == 0:
 		return
 	var now = OS.get_ticks_msec() if now_msec < 0 else now_msec
 	var state = _get_player_state(player_index)
+	var previous = state.weapons.get(source_id, {})
 	state.weapons[source_id] = {
 		"family": family,
+		"detail": detail if not detail.empty() else str(previous.get("detail", "")),
 		"theoretical_dps": max(0.01, theoretical_dps),
-		"actual_dps_ema": float(state.weapons.get(source_id, {}).get("actual_dps_ema", 0.0)),
+		"actual_dps_ema": float(previous.get("actual_dps_ema", 0.0)),
 		"last_seen_msec": now,
 	}
 	_prune_weapon_state(state, now)
@@ -66,6 +70,12 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 	var family = str(payload.get("family", payload.get("detail", "default")))
 	var branch = str(payload.get("branch", "main"))
 	var cadence = str(payload.get("cadence", "discrete"))
+	var detail = str(payload.get("detail", ""))
+	var preserve_melee_anchor = event_type == "combat_contact" \
+		and detail == "melee" \
+		and branch == "main" \
+		and _has_weapon_detail(state, "ranged") \
+		and now - int(state.last_melee_anchor_msec) >= MELEE_ANCHOR_WINDOW_MS
 	var base_score = max(0.05, float(payload.get("salience", 1.0)))
 	var contribution = _get_contribution_weight(state, source_id)
 	var score = base_score * contribution
@@ -92,7 +102,7 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 	if same_family and since_last <= GROUP_WINDOW_MS:
 		state.group_count = int(state.group_count) + 1
 		result.group_index = int(state.group_count)
-		if int(state.group_count) >= MAX_GROUP_PEAKS and not is_key_event:
+		if int(state.group_count) >= MAX_GROUP_PEAKS and not is_key_event and not preserve_melee_anchor:
 			result.play = false
 		else:
 			result.lane = "background"
@@ -100,7 +110,7 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 	else:
 		state.group_count = 0
 
-	if result.play and since_last <= MIXED_WINDOW_MS and not same_family:
+	if result.play and since_last <= MIXED_WINDOW_MS and not same_family and not preserve_melee_anchor:
 		if state.foreground.size() >= MAX_OVERLAPPING_FOREGROUND and not is_key_event:
 			result.lane = "background"
 			result.mult *= 0.34
@@ -116,7 +126,7 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 		if branch != "main":
 			result.mult *= 0.68
 
-	if result.play and state.rendered.size() >= MAX_OVERLAPPING_RENDERED and not is_key_event:
+	if result.play and state.rendered.size() >= MAX_OVERLAPPING_RENDERED and not is_key_event and not preserve_melee_anchor:
 		result.play = false
 
 	result.mult *= clamp(contribution, 0.42, 1.2)
@@ -124,12 +134,21 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 	# One-Armed's +200% attack-speed loadout), so keep it slightly more present.
 	if source_id != 0 and state.weapons.size() == 1 and branch == "main":
 		result.mult *= 1.08
+	if preserve_melee_anchor:
+		# Reserve one restrained foreground contact for a mixed melee/ranged
+		# loadout. This restores the physical hit without reopening the dense
+		# late-wave event flood that the shared energy budget suppresses.
+		result.play = true
+		result.lane = "foreground"
+		result.mult = max(float(result.mult), 0.58)
 	var requested_energy = max(0.05, float(payload.get("energy", base_score))) * float(result.mult)
+	if preserve_melee_anchor:
+		requested_energy = min(requested_energy, MELEE_ANCHOR_MAX_ENERGY)
 	var used_energy = _sum_energy(state)
 	var remaining = MAX_FOREGROUND_ENERGY - used_energy
-	if result.play and remaining <= 0.05 and not is_key_event:
+	if result.play and remaining <= 0.05 and not is_key_event and not preserve_melee_anchor:
 		result.play = false
-	elif result.play and requested_energy > remaining and not is_key_event:
+	elif result.play and requested_energy > remaining and not is_key_event and not preserve_melee_anchor:
 		result.mult *= clamp(remaining / requested_energy, 0.15, 1.0)
 		requested_energy = remaining
 	if result.play:
@@ -140,6 +159,8 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 		if str(result.lane) == "foreground":
 			state.last_foreground_score = score
 			state.foreground.append(now)
+		if preserve_melee_anchor:
+			state.last_melee_anchor_msec = now
 	_players[player_index] = state
 	return result
 
@@ -181,8 +202,16 @@ func _get_player_state(player_index: int) -> Dictionary:
 			"group_count": 0,
 			"last_charge_msec": -100000,
 			"last_charge_source": 0,
+			"last_melee_anchor_msec": -100000,
 		}
 	return _players[player_index]
+
+
+func _has_weapon_detail(state: Dictionary, detail: String) -> bool:
+	for source_id in state.weapons:
+		if str(state.weapons[source_id].get("detail", "")) == detail:
+			return true
+	return false
 
 
 func _prune_energy(state: Dictionary, now: int) -> void:

@@ -1500,7 +1500,7 @@ func _shape_combat_event(event_type: String, player_index: int, payload: Diction
 		return {"play": true, "mult": 1.0, "lane": "foreground"}
 	var source_id = int(payload.get("source_id", 0))
 	if source_id != 0:
-		mixer.register_weapon(player_index, source_id, str(payload.get("family", payload.get("detail", "default"))), float(payload.get("theoretical_dps", 1.0)))
+		mixer.register_weapon(player_index, source_id, str(payload.get("family", payload.get("detail", "default"))), float(payload.get("theoretical_dps", 1.0)), -1, str(payload.get("detail", "")))
 	return mixer.shape_event(event_type, player_index, payload)
 
 
