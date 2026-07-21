@@ -8,6 +8,7 @@ TESTS=(
   tests/test_directional_haptics.gd
   tests/test_combat_mixer.gd
   tests/test_combat_combinations.gd
+  tests/test_weapon_character_matrix.gd
   tests/test_vibration_bus.gd
   tests/test_combat_bus_combinations.gd
   tests/test_combat_pipeline.gd
