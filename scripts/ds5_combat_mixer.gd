@@ -120,6 +120,10 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 		result.play = false
 
 	result.mult *= clamp(contribution, 0.42, 1.2)
+	# A single equipped weapon carries the entire combat rhythm (most notably
+	# One-Armed's +200% attack-speed loadout), so keep it slightly more present.
+	if source_id != 0 and state.weapons.size() == 1 and branch == "main":
+		result.mult *= 1.08
 	var requested_energy = max(0.05, float(payload.get("energy", base_score))) * float(result.mult)
 	var used_energy = _sum_energy(state)
 	var remaining = MAX_FOREGROUND_ENERGY - used_energy
