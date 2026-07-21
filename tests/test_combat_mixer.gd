@@ -19,6 +19,8 @@ func _init() -> void:
 	mixer.reset()
 	_test_key_event_survives_density(mixer)
 	mixer.reset()
+	_test_generalist_3_3_keeps_melee_anchor(mixer)
+	mixer.reset()
 	_test_only_one_charge_leads(mixer)
 	print("DS5 combat mixer tests passed")
 	quit(0)
@@ -81,6 +83,26 @@ func _test_key_event_survives_density(mixer) -> void:
 		mixer.shape_event("combat_contact", 0, {"source_id": index + 1, "family": "automatic", "salience": 1.0}, index * 3)
 	var key = mixer.shape_event("combat_contact", 0, {"source_id": 99, "family": "nuclear", "salience": 1.4, "kills": 1, "special": true}, 30)
 	_assert(bool(key.play), "kill/special event must survive a saturated background")
+
+
+func _test_generalist_3_3_keeps_melee_anchor(mixer) -> void:
+	# A realistic mixed volley can deliver all three ranged phases before the
+	# melee hitboxes connect. The tactile melee contact must not disappear just
+	# because ranged release/contact events filled the shared energy window.
+	for source_id in range(1, 4):
+		mixer.register_weapon(0, source_id, "ranged_" + str(source_id), 240.0, 0, "ranged")
+	for source_id in range(4, 7):
+		mixer.register_weapon(0, source_id, "melee_" + str(source_id), 40.0, 0, "melee")
+	for source_id in range(1, 4):
+		mixer.shape_event("weapon_release", 0, {"source_id":source_id, "family":"ranged_" + str(source_id), "detail":"ranged", "energy":0.9}, 100 + source_id * 2)
+	for source_id in range(1, 4):
+		mixer.shape_event("combat_contact", 0, {"source_id":source_id, "family":"ranged_" + str(source_id), "detail":"ranged", "energy":0.8}, 112 + source_id * 2)
+	var melee_peaks = 0
+	for source_id in range(4, 7):
+		var shaped = mixer.shape_event("combat_contact", 0, {"source_id":source_id, "family":"melee_" + str(source_id), "detail":"melee", "energy":0.9}, 124 + source_id * 2)
+		if bool(shaped.play) and str(shaped.lane) == "foreground" and float(shaped.mult) >= 0.55:
+			melee_peaks += 1
+	_assert(melee_peaks == 1, "3+3 mixed loadout must keep one bounded melee foreground contact")
 
 
 func _test_only_one_charge_leads(mixer) -> void:
