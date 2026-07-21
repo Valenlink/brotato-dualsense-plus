@@ -60,6 +60,8 @@ if [ "$FAIL" -eq 1 ]; then
   exit 1
 fi
 
+./tests/run_all.sh "$GODOT"
+
 ./gdnative/audit_dependencies.sh
 
 echo "=== 3. package ==="
