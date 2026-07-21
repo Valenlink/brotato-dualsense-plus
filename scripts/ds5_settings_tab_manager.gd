@@ -11,11 +11,29 @@ var _config_controller = null
 var _config_root = null
 var _last_navigation_warning = ""
 var _poll_elapsed = SETTINGS_POLL_INTERVAL_SECONDS
+var _shoulder_repair_pending = false
 
 
 func _ready() -> void:
 	pause_mode = Node.PAUSE_MODE_PROCESS
 	set_process(true)
+	set_process_input(true)
+
+
+func _input(event: InputEvent) -> void:
+	if _shoulder_repair_pending or _settings_menu == null or not is_instance_valid(_settings_menu):
+		return
+	if not _settings_menu.is_visible_in_tree() or _tab_container == null or not is_instance_valid(_tab_container):
+		return
+	var direction = 0
+	if event.is_action_pressed("ltrigger"):
+		direction = -1
+	elif event.is_action_pressed("rtrigger"):
+		direction = 1
+	if direction == 0:
+		return
+	_shoulder_repair_pending = true
+	call_deferred("_repair_config_shoulder_navigation", direction, _tab_container.current_tab, _settings_menu.get_instance_id())
 
 
 func _process(_delta: float) -> void:
@@ -204,14 +222,61 @@ func _load_config() -> void:
 func _find_menu_options(root: Node) -> Node:
 	if root == null:
 		return null
-	var direct = root.get_node_or_null("MenuOptions")
-	if direct != null:
-		return direct
+	if root.name == "MenuOptions" and root is Control and root.is_visible_in_tree():
+		return root
 	for child in root.get_children():
 		var found = _find_menu_options(child)
 		if found != null:
 			return found
 	return null
+
+
+func _repair_config_shoulder_navigation(direction: int, starting_tab: int, menu_instance_id: int) -> void:
+	_shoulder_repair_pending = false
+	if _settings_menu == null or not is_instance_valid(_settings_menu):
+		return
+	if _settings_menu.get_instance_id() != menu_instance_id or not _settings_menu.is_visible_in_tree():
+		return
+	if _tab_container == null or not is_instance_valid(_tab_container):
+		return
+	var config_tab = _tab_container.get_node_or_null("DualSensePlus")
+	if config_tab == null:
+		return
+	_sync_tab_navigation(_settings_menu, _tab_container)
+	var config_index = config_tab.get_index()
+	var expected_tab = starting_tab + direction
+	if direction > 0 and expected_tab == config_index and _tab_container.current_tab != config_index:
+		_tab_container.current_tab = config_index
+		_select_config_button()
+		call_deferred("_focus_config_page")
+		ModLoaderLog.info("[DS5] Repaired in-game R1 navigation into vibration settings.", MOD_ID)
+	elif direction < 0 and starting_tab == config_index and expected_tab >= 0 and _tab_container.current_tab == config_index:
+		_tab_container.current_tab = expected_tab
+		_select_settings_button(expected_tab)
+		ModLoaderLog.info("[DS5] Repaired in-game L1 navigation out of vibration settings.", MOD_ID)
+
+
+func _select_config_button() -> void:
+	if _settings_menu == null or not is_instance_valid(_settings_menu):
+		return
+	var button = _settings_menu.get_node_or_null("Buttons/HBoxContainer2/DualSensePlus_but")
+	if button != null and button is Button:
+		button.set_pressed_no_signal(true)
+		button.grab_focus()
+
+
+func _select_settings_button(tab_index: int) -> void:
+	if _settings_menu == null or not is_instance_valid(_settings_menu):
+		return
+	var better_tabs = _settings_menu.get_node_or_null("Buttons")
+	if better_tabs == null:
+		return
+	var buttons = better_tabs.get("buttons_tab")
+	if typeof(buttons) == TYPE_ARRAY and tab_index >= 0 and tab_index < buttons.size():
+		var button = buttons[tab_index]
+		if button != null and button is Button:
+			button.set_pressed_no_signal(true)
+			button.grab_focus()
 
 
 func _ui_text(zh_text: String, en_text: String) -> String:
