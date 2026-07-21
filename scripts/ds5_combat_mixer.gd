@@ -11,6 +11,7 @@ const WEAPON_STATE_TTL_MS = 5000
 const MAX_FOREGROUND_ENERGY = 2.35
 const MAX_GROUP_PEAKS = 3
 const MAX_OVERLAPPING_FOREGROUND = 2
+const MAX_OVERLAPPING_RENDERED = 6
 
 var _players = {}
 
@@ -58,6 +59,7 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 	var state = _get_player_state(player_index)
 	_prune_energy(state, now)
 	_prune_foreground(state, now)
+	_prune_rendered(state, now)
 	_prune_weapon_state(state, now)
 
 	var source_id = int(payload.get("source_id", 0))
@@ -108,11 +110,14 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 		else:
 			result.mult *= 0.82
 
-	if cadence in ["continuous", "rapid", "automatic", "fast"] or branch != "main":
+	if (cadence in ["continuous", "rapid", "automatic", "fast"] and state.weapons.size() > 1) or branch != "main":
 		result.lane = "background" if not is_key_event else result.lane
 		result.mult *= 0.62 if cadence == "continuous" else 0.76
 		if branch != "main":
 			result.mult *= 0.68
+
+	if result.play and state.rendered.size() >= MAX_OVERLAPPING_RENDERED and not is_key_event:
+		result.play = false
 
 	result.mult *= clamp(contribution, 0.42, 1.2)
 	var requested_energy = max(0.05, float(payload.get("energy", base_score))) * float(result.mult)
@@ -125,6 +130,7 @@ func shape_event(event_type: String, player_index: int, payload: Dictionary, now
 		requested_energy = remaining
 	if result.play:
 		state.energy.append({"msec": now, "amount": min(requested_energy, MAX_FOREGROUND_ENERGY)})
+		state.rendered.append(now)
 		state.last_event_msec = now
 		state.last_family = family
 		if str(result.lane) == "foreground":
@@ -164,6 +170,7 @@ func _get_player_state(player_index: int) -> Dictionary:
 			"weapons": {},
 			"energy": [],
 			"foreground": [],
+			"rendered": [],
 			"last_event_msec": -100000,
 			"last_family": "",
 			"last_foreground_score": 0.0,
@@ -195,6 +202,14 @@ func _prune_foreground(state: Dictionary, now: int) -> void:
 		if now - int(event_msec) <= MIXED_WINDOW_MS:
 			retained.append(event_msec)
 	state.foreground = retained
+
+
+func _prune_rendered(state: Dictionary, now: int) -> void:
+	var retained = []
+	for event_msec in state.rendered:
+		if now - int(event_msec) <= GROUP_WINDOW_MS:
+			retained.append(event_msec)
+	state.rendered = retained
 
 
 func _prune_weapon_state(state: Dictionary, now: int) -> void:
