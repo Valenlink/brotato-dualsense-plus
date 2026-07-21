@@ -6,7 +6,7 @@ SCRIPT_DIR="$(pwd)"
 GODOT="${GODOT:-$SCRIPT_DIR/../brotatogether/.tools/godot36/Godot.app/Contents/MacOS/Godot}"
 MOD_NAME="wangerry-DualSensePlus"
 ZIP="$MOD_NAME.zip"
-MOD_FILES="mod_main.gd extensions/player_ext.gd extensions/unit_vibration_ext.gd extensions/weapon_vibration_ext.gd extensions/sound_manager_ext.gd extensions/sound_manager_2d_ext.gd scripts/ds5_vibration_manager.gd scripts/ds5_vibration_bus.gd scripts/ds5_haptic_library.gd scripts/ds5_config_popup.gd scripts/ds5_settings_tab_manager.gd"
+MOD_FILES="mod_main.gd extensions/player_ext.gd extensions/unit_vibration_ext.gd extensions/weapon_vibration_ext.gd extensions/sound_manager_ext.gd extensions/sound_manager_2d_ext.gd scripts/ds5_vibration_manager.gd scripts/ds5_vibration_bus.gd scripts/ds5_haptic_library.gd scripts/ds5_directional_haptics.gd scripts/ds5_combat_mixer.gd scripts/ds5_weapon_profiles.gd scripts/ds5_config_popup.gd scripts/ds5_settings_tab_manager.gd"
 REMOTE_HOST="${REMOTE_HOST:-ecs-user@wangerry.com}"
 REMOTE_PORT="${REMOTE_PORT:-27082}"
 REMOTE_BASE_DIR="${REMOTE_BASE_DIR:-/home/ecs-user/docker/nginx/data/brotato}"
@@ -77,6 +77,11 @@ zip -rq "../$ZIP" mods-unpacked/ -x "*.DS_Store"
 cd ..
 rm -rf _build
 echo "  $ZIP ($(wc -c < "$ZIP" | tr -d ' ') bytes)"
+
+if [ "${PACKAGE_ONLY:-0}" = "1" ]; then
+  echo "=== PACKAGE ONLY: upload skipped ==="
+  exit 0
+fi
 
 echo "=== 4. upload to CDN ==="
 scp -P "$REMOTE_PORT" "$ZIP" "$REMOTE_HOST:/tmp/"

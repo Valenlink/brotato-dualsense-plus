@@ -1,6 +1,7 @@
 extends SceneTree
 
 var _events = []
+var _contacts = []
 var _menu_events = []
 
 
@@ -31,12 +32,15 @@ func _init() -> void:
 		bus._pending_hits[key].last_msec -= 100
 	bus._process(0.0)
 
-	_assert(_events.size() == 2, "both settled batches must be emitted")
+	_assert(_contacts.size() == 2, "the first contact from each source must be emitted immediately")
+	_assert(_events.size() == 2, "both settled summaries must be emitted")
 	var melee = _find_event("melee")
 	_assert(melee != null, "melee batch missing")
 	_assert(int(melee.damage) == 30, "melee damage must be summed")
 	_assert(int(melee.hits) == 2, "melee hit count must be summed")
 	_assert(int(melee.kills) == 1, "melee kill count must be summed")
+	_assert(melee.position == Vector2(0.6, 0.6), "contact direction must use a damage-weighted centroid")
+	_assert(is_equal_approx(float(melee.min_x), 0.0) and is_equal_approx(float(melee.max_x), 1.0), "batch must retain horizontal hit spread")
 	_assert(is_equal_approx(float(melee.theoretical_dps), 30.0), "theoretical DPS must survive aggregation")
 	bus.emit_ui_control_action(123, false, 2)
 	bus.emit_ui_control_action(123, false, 2)
@@ -49,8 +53,10 @@ func _init() -> void:
 
 
 func record_event(event_type: String, player_index: int, payload: Dictionary) -> void:
-	if event_type == "combat_hit":
+	if event_type == "combat_summary":
 		_events.append(payload)
+	elif event_type == "combat_contact":
+		_contacts.append(payload)
 	elif event_type == "menu_focus" or event_type == "menu_press":
 		_menu_events.append({"event_type": event_type, "player_index": player_index})
 

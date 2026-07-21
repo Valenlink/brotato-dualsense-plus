@@ -7,7 +7,7 @@ func _init() -> void:
 	var library = Reference.new()
 	library.set_script(library_script)
 	_assert(library.has_method("get_pattern"), "haptic library API missing")
-	for pattern_name in ["menu_tick", "medium_impact", "heavy_impact", "crowd_impact", "kill_impact", "burst_fire", "flame", "landing"]:
+	for pattern_name in ["menu_tick", "medium_impact", "heavy_impact", "crowd_impact", "kill_impact", "burst_fire", "flame", "landing", "charge_tension", "thrust_release", "sweep_release"]:
 		var pattern = library.get_pattern(pattern_name)
 		_assert(pattern.amplitude is PoolVector2Array, pattern_name + " amplitude must be PoolVector2Array")
 		_assert(pattern.frequency is PoolVector2Array, pattern_name + " frequency must be PoolVector2Array")
