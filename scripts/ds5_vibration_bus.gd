@@ -1,7 +1,7 @@
 extends Node
 
-const HIT_SETTLE_MS = 45
-const HIT_MAX_WAIT_MS = 100
+const HIT_SETTLE_MS = 32
+const HIT_MAX_WAIT_MS = 80
 const UI_EVENT_DEDUPE_MS = 30
 
 var _pending_hits = {}
@@ -51,7 +51,15 @@ func emit_weapon_attack(player_index: int, detail: String, base_damage: int) -> 
 	})
 
 
-func emit_combat_hit(player_index: int, damage: int, position: Vector2, source_id: int, attack_id: int, detail: String, killed: bool, damage_profile: Dictionary = {}) -> void:
+func emit_weapon_phase(player_index: int, phase: String, payload: Dictionary) -> void:
+	if player_index < 0:
+		return
+	if phase == "release":
+		_diag_attacks += 1
+	_emit("weapon_" + phase, player_index, payload)
+
+
+func emit_combat_hit(player_index: int, damage: int, position: Vector2, source_id: int, attack_id: int, detail: String, killed: bool, damage_profile: Dictionary = {}, hit_context: Dictionary = {}) -> void:
 	if player_index < 0 or damage <= 0:
 		return
 	var batch_id = str(attack_id) if attack_id >= 0 else detail
@@ -60,11 +68,28 @@ func emit_combat_hit(player_index: int, damage: int, position: Vector2, source_i
 	if not _pending_hits.has(key):
 		_pending_hits[key] = {
 			"player_index": player_index,
+			"source_id": source_id,
+			"attack_id": attack_id,
 			"detail": detail,
+			"family": str(damage_profile.get("family", detail)),
+			"branch": str(damage_profile.get("branch", "main")),
+			"cadence": str(damage_profile.get("cadence", "discrete")),
+			"motion": str(damage_profile.get("motion", "projectile")),
+			"contact": str(damage_profile.get("contact", "impact")),
+			"special_confirm": str(damage_profile.get("special_confirm", "none")),
 			"damage": 0,
+			"full_damage": 0,
 			"hits": 0,
 			"kills": 0,
+			"crits": 0,
+			"one_shots": 0,
+			"overkill": 0,
+			"armor_hits": 0,
 			"position": position,
+			"weighted_position": Vector2.ZERO,
+			"position_weight": 0.0,
+			"min_x": position.x,
+			"max_x": position.x,
 			"expected_attack_damage": float(damage_profile.get("expected_attack_damage", max(1, damage))),
 			"attack_cycle_seconds": float(damage_profile.get("attack_cycle_seconds", 1.0)),
 			"theoretical_dps": float(damage_profile.get("theoretical_dps", max(1, damage))),
@@ -73,13 +98,36 @@ func emit_combat_hit(player_index: int, damage: int, position: Vector2, source_i
 		}
 	var batch = _pending_hits[key]
 	batch.damage = int(batch.damage) + damage
+	var full_damage = max(damage, int(hit_context.get("full_damage", damage)))
+	batch.full_damage = int(batch.full_damage) + full_damage
 	batch.hits = int(batch.hits) + 1
 	batch.kills = int(batch.kills) + (1 if killed else 0)
-	batch.position = position
+	batch.crits = int(batch.crits) + (1 if bool(hit_context.get("critical", false)) else 0)
+	batch.one_shots = int(batch.one_shots) + (1 if bool(hit_context.get("one_shot", false)) else 0)
+	batch.overkill = int(batch.overkill) + max(0, int(hit_context.get("overkill", 0)))
+	batch.armor_hits = int(batch.armor_hits) + (1 if bool(hit_context.get("armor", false)) else 0)
+	var position_weight = max(1.0, float(damage))
+	batch.weighted_position += position * position_weight
+	batch.position_weight = float(batch.position_weight) + position_weight
+	batch.position = batch.weighted_position / max(1.0, float(batch.position_weight))
+	batch.min_x = min(float(batch.min_x), position.x)
+	batch.max_x = max(float(batch.max_x), position.x)
 	batch.last_msec = now
 	if detail == "explosion" or detail == "fire":
 		batch.detail = detail
 	_pending_hits[key] = batch
+	if int(batch.hits) == 1:
+		var contact = batch.duplicate(true)
+		contact.damage = damage
+		contact.full_damage = full_damage
+		contact.hits = 1
+		contact.kills = 1 if killed else 0
+		contact.crits = 1 if bool(hit_context.get("critical", false)) else 0
+		contact.one_shots = 1 if bool(hit_context.get("one_shot", false)) else 0
+		contact.overkill = max(0, int(hit_context.get("overkill", 0)))
+		contact.armor_hits = 1 if bool(hit_context.get("armor", false)) else 0
+		contact.position = position
+		_emit("combat_contact", player_index, contact)
 
 
 func emit_player_damage(player_index: int, damage: int) -> void:
@@ -171,7 +219,7 @@ func _flush_hit_batch(key: String) -> void:
 	var damage_share = float(batch.damage) / damage_budget
 	_diag_max_theoretical_dps = max(_diag_max_theoretical_dps, float(batch.theoretical_dps))
 	_diag_max_damage_share = max(_diag_max_damage_share, damage_share)
-	_emit("combat_hit", int(batch.player_index), batch)
+	_emit("combat_summary", int(batch.player_index), batch)
 
 
 func _log_and_reset_diagnostics() -> void:

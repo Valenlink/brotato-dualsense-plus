@@ -10,7 +10,7 @@ const HAPTIC_LIBRARY_PATH = "res://mods-unpacked/wangerry-DualSensePlus/scripts/
 
 
 
-enum Pattern { MENU_TICK, SHORT_PULSE, MEDIUM_IMPACT, HEAVY_IMPACT, RAMP_UP, LOW_RUMBLE, EXPLOSION, RHYTHMIC, NOTIFICATION, BURST_FIRE, FLAME, PARACHUTE_LANDING, SWIM_LANDING, CROWD_IMPACT, KILL_IMPACT }
+enum Pattern { MENU_TICK, SHORT_PULSE, MEDIUM_IMPACT, HEAVY_IMPACT, RAMP_UP, LOW_RUMBLE, EXPLOSION, RHYTHMIC, NOTIFICATION, BURST_FIRE, FLAME, PARACHUTE_LANDING, SWIM_LANDING, CROWD_IMPACT, KILL_IMPACT, CHARGE_TENSION, THRUST_RELEASE, SWEEP_RELEASE }
 
 
 
@@ -41,6 +41,9 @@ var PATTERN_DEFS = {
 	Pattern.CROWD_IMPACT:   {"weak": 0.35, "strong": 0.85, "duration": 0.13},
 
 	Pattern.KILL_IMPACT:    {"weak": 0.4, "strong": 0.95, "duration": 0.16},
+	Pattern.CHARGE_TENSION: {"weak": 0.08, "strong": 0.24, "duration": 0.18},
+	Pattern.THRUST_RELEASE: {"weak": 0.16, "strong": 0.48, "duration": 0.055},
+	Pattern.SWEEP_RELEASE:  {"weak": 0.22, "strong": 0.42, "duration": 0.085},
 
 }
 
@@ -277,6 +280,8 @@ var _native_tried = false
 var _advanced_haptics_available = false
 var _advanced_haptics_retry_after = {}
 var _haptic_library = null
+var _combat_mixer = null
+var _directional_haptics = null
 
 var _spkr_ready = false
 var _spkr_retry_count = 0
@@ -1403,36 +1408,145 @@ func trigger_bus_event(event_type: String, player_index: int, payload: Dictionar
 		var attack_mult = clamp(0.25 + sqrt(max(0.0, base_damage)) / 24.0, 0.3, 0.75)
 		var attack_pattern = Pattern.SHORT_PULSE if attack_detail == DETAIL_MELEE else Pattern.BURST_FIRE
 		_trigger_vibration_for_player(attack_pattern, player_index, attack_mult, CONTEXT_BATTLE, attack_detail)
-	elif event_type == "combat_hit":
+	elif event_type == "weapon_charge" or event_type == "weapon_release":
+		var weapon_shape = _shape_combat_event(event_type, player_index, payload)
+		if not bool(weapon_shape.play):
+			return
+		var phase_detail = str(payload.get("detail", DETAIL_DEFAULT))
+		var phase_pattern = Pattern.CHARGE_TENSION
+		if event_type == "weapon_release":
+			phase_pattern = _get_weapon_release_pattern(payload)
+		var phase_mult = float(payload.get("release_strength", 0.55)) * float(weapon_shape.mult)
+		if phase_pattern == Pattern.SWEEP_RELEASE:
+			_trigger_sweep_for_player(player_index, phase_mult, phase_detail, payload)
+		else:
+			_trigger_vibration_for_player(phase_pattern, player_index, phase_mult, CONTEXT_BATTLE, phase_detail, payload.get("position", null))
+	elif event_type == "combat_contact" or event_type == "combat_summary":
+		if event_type == "combat_summary" and not _summary_needs_confirmation(payload):
+			_record_combat_damage(player_index, payload)
+			return
+		var hit_shape = _shape_combat_event(event_type, player_index, payload)
+		if not bool(hit_shape.play):
+			if event_type == "combat_summary":
+				_record_combat_damage(player_index, payload)
+			return
 		var hit_detail = str(payload.get("detail", DETAIL_DEFAULT))
 		var damage = float(payload.get("damage", 0))
+		var full_damage = max(damage, float(payload.get("full_damage", damage)))
 		var hits = int(payload.get("hits", 1))
 		var kills = int(payload.get("kills", 0))
 		var theoretical_dps = max(0.01, float(payload.get("theoretical_dps", damage)))
 		var attack_cycle = max(0.01, float(payload.get("attack_cycle_seconds", 1.0)))
-		var damage_share = damage / max(1.0, theoretical_dps * attack_cycle)
+		var damage_share = full_damage / max(1.0, theoretical_dps * attack_cycle)
 		var hit_count_coeff = 1.0 + (log(max(1, hits)) / log(2.0)) * 0.24
 		var kill_coeff = 1.0 + sqrt(max(0, kills)) * 0.14
 		var impact_score = pow(max(0.01, damage_share), 0.42) * hit_count_coeff * kill_coeff
-		var hit_mult = clamp(0.2 + 0.8 * impact_score, 0.25, 2.8)
+		var hit_mult = clamp(0.2 + 0.8 * impact_score, 0.25, 2.8) * float(hit_shape.mult)
 		var hit_pattern = Pattern.MEDIUM_IMPACT
 		if hit_detail == DETAIL_EXPLOSION:
 			hit_pattern = Pattern.EXPLOSION
 		elif hit_detail == DETAIL_FIRE:
 			hit_pattern = Pattern.FLAME
 			hit_mult *= 0.85
-		elif kills > 0:
+		elif kills > 0 or int(payload.get("one_shots", 0)) > 0:
 			hit_pattern = Pattern.KILL_IMPACT
-		elif hits >= 3:
+		elif hits >= 3 and event_type == "combat_summary":
 			hit_pattern = Pattern.CROWD_IMPACT
+		elif int(payload.get("crits", 0)) > 0:
+			hit_pattern = Pattern.HEAVY_IMPACT
 		elif impact_score >= 1.25:
 			hit_pattern = Pattern.HEAVY_IMPACT
 		_trigger_vibration_for_player(hit_pattern, player_index, hit_mult, CONTEXT_BATTLE, hit_detail, payload.get("position", null))
+		if event_type == "combat_summary":
+			_record_combat_damage(player_index, payload)
 	elif event_type == "player_damage":
 		var damage_taken = float(payload.get("damage", 0))
 		_trigger_vibration_for_player(Pattern.MEDIUM_IMPACT, player_index, clamp(damage_taken / 20.0, 0.3, 1.5), CONTEXT_BATTLE, DETAIL_PLAYER_DAMAGE)
 	elif event_type == "player_landing":
 		trigger_parachute_landing(player_index)
+
+
+func _summary_needs_confirmation(payload: Dictionary) -> bool:
+	return int(payload.get("hits", 1)) > 1 \
+		or int(payload.get("kills", 0)) > 0 \
+		or int(payload.get("crits", 0)) > 0 \
+		or int(payload.get("one_shots", 0)) > 0 \
+		or bool(payload.get("special", false))
+
+
+func _get_weapon_release_pattern(payload: Dictionary) -> int:
+	var motion = str(payload.get("motion", "projectile"))
+	if motion == "thrust":
+		return Pattern.THRUST_RELEASE
+	if motion == "sweep":
+		return Pattern.SWEEP_RELEASE
+	var release = str(payload.get("release", ""))
+	var material = str(payload.get("material", ""))
+	var cadence = str(payload.get("cadence", "steady"))
+	if "flame" in release or cadence == "continuous":
+		return Pattern.FLAME
+	if "heavy_launch" in release or "rocket" in release or "rail" in release or "charged" in release or "particle" in release:
+		return Pattern.HEAVY_IMPACT
+	if "wide_blast" in release or "triple" in release:
+		return Pattern.CROWD_IMPACT
+	if "energy" in material and cadence in ["slow", "very_slow"]:
+		return Pattern.MEDIUM_IMPACT
+	return Pattern.BURST_FIRE
+
+
+func _shape_combat_event(event_type: String, player_index: int, payload: Dictionary) -> Dictionary:
+	var mixer = _get_combat_mixer()
+	if mixer == null:
+		return {"play": true, "mult": 1.0, "lane": "foreground"}
+	var source_id = int(payload.get("source_id", 0))
+	if source_id != 0:
+		mixer.register_weapon(player_index, source_id, str(payload.get("family", payload.get("detail", "default"))), float(payload.get("theoretical_dps", 1.0)))
+	return mixer.shape_event(event_type, player_index, payload)
+
+
+func _record_combat_damage(player_index: int, payload: Dictionary) -> void:
+	var mixer = _get_combat_mixer()
+	var source_id = int(payload.get("source_id", 0))
+	if mixer != null and source_id != 0:
+		mixer.record_damage(player_index, source_id, float(payload.get("damage", 0)), float(payload.get("attack_cycle_seconds", 1.0)))
+
+
+func _get_combat_mixer():
+	if _combat_mixer != null:
+		return _combat_mixer
+	var mixer_path = get_script().resource_path.get_base_dir().plus_file("ds5_combat_mixer.gd")
+	var mixer_script = load(mixer_path)
+	if mixer_script == null:
+		return null
+	_combat_mixer = Reference.new()
+	_combat_mixer.set_script(mixer_script)
+	return _combat_mixer
+
+
+func _trigger_sweep_for_player(player_index: int, mult: float, detail: String, payload: Dictionary) -> void:
+	var from_position = payload.get("sweep_from_position", payload.get("position", null))
+	var to_position = payload.get("sweep_to_position", payload.get("position", null))
+	var joypads = _get_joypads_for_player(player_index)
+	for device_id in joypads:
+		var total_mult = _get_total_intensity_mult(CONTEXT_BATTLE, detail, device_id)
+		if _play_advanced_haptic(Pattern.SWEEP_RELEASE, mult * total_mult, device_id, player_index, from_position):
+			var timer = Timer.new()
+			timer.one_shot = true
+			timer.wait_time = 0.042
+			add_child(timer)
+			timer.connect("timeout", self, "_on_sweep_haptic_stage", [timer, device_id, player_index, to_position, mult * total_mult * 0.68])
+			timer.start()
+			_record_vibration_time(device_id, mult * total_mult)
+		else:
+			var pattern = PATTERN_DEFS[Pattern.SWEEP_RELEASE]
+			Input.start_joy_vibration(device_id, clamp(pattern.weak * mult * total_mult, 0.0, 1.0), clamp(pattern.strong * mult * total_mult, 0.0, 1.0), pattern.duration)
+			_record_vibration_time(device_id, pattern.strong * mult * total_mult)
+
+
+func _on_sweep_haptic_stage(timer: Timer, device_id: int, player_index: int, position, intensity: float) -> void:
+	timer.queue_free()
+	if _vibration_enabled:
+		_play_advanced_haptic(Pattern.SWEEP_RELEASE, intensity, device_id, player_index, position)
 
 
 func _trigger_vibration_for_player(pattern: int, player_index: int, mult: float, context: String, detail: String, position = null) -> void:
@@ -1490,7 +1604,10 @@ func _play_advanced_haptic(pattern: int, intensity: float, device_id: int, playe
 		_advanced_haptics_retry_after.erase(device_id)
 		_advanced_haptics_available = true
 	if _haptic_library == null:
-		var library_script = load(HAPTIC_LIBRARY_PATH)
+		var sibling_path = get_script().resource_path.get_base_dir().plus_file("ds5_haptic_library.gd")
+		var library_script = load(sibling_path)
+		if library_script == null:
+			library_script = load(HAPTIC_LIBRARY_PATH)
 		if library_script != null:
 			_haptic_library = Reference.new()
 			_haptic_library.set_script(library_script)
@@ -1519,11 +1636,22 @@ func _get_advanced_haptic_stereo_gains(player_index: int, position) -> Dictionar
 	var player_position = _get_player_pos(player_index)
 	if player_position == null or typeof(player_position) != TYPE_VECTOR2:
 		return {"left": 1.0, "right": 1.0}
-	var pan = clamp((position.x - player_position.x) / 500.0, -1.0, 1.0)
-	return {
-		"left": sqrt((1.0 - pan) * 0.5) * 1.41421356,
-		"right": sqrt((1.0 + pan) * 0.5) * 1.41421356,
-	}
+	var direction = _get_directional_haptics()
+	if direction == null:
+		return {"left": 1.0, "right": 1.0}
+	return direction.stereo_gains(player_position, position)
+
+
+func _get_directional_haptics():
+	if _directional_haptics != null:
+		return _directional_haptics
+	var path = get_script().resource_path.get_base_dir().plus_file("ds5_directional_haptics.gd")
+	var direction_script = load(path)
+	if direction_script == null:
+		return null
+	_directional_haptics = Reference.new()
+	_directional_haptics.set_script(direction_script)
+	return _directional_haptics
 
 
 func _get_advanced_haptic_pattern_name(pattern: int) -> String:
@@ -1556,6 +1684,12 @@ func _get_advanced_haptic_pattern_name(pattern: int) -> String:
 			return "crowd_impact"
 		Pattern.KILL_IMPACT:
 			return "kill_impact"
+		Pattern.CHARGE_TENSION:
+			return "charge_tension"
+		Pattern.THRUST_RELEASE:
+			return "thrust_release"
+		Pattern.SWEEP_RELEASE:
+			return "sweep_release"
 	return "medium_impact"
 
 
@@ -1573,6 +1707,12 @@ func _get_advanced_haptic_pitch(pattern: int) -> float:
 			return 0.78
 		Pattern.EXPLOSION:
 			return 0.72
+		Pattern.CHARGE_TENSION:
+			return 0.68
+		Pattern.THRUST_RELEASE:
+			return 1.05
+		Pattern.SWEEP_RELEASE:
+			return 0.92
 		Pattern.LOW_RUMBLE:
 			return 0.75
 	return 1.0
