@@ -5,6 +5,7 @@ func _init() -> void:
 	_test_godot_ids_are_translated_before_native_calls()
 	_test_native_hid_selection_is_dense_and_bounded()
 	_test_startup_broadcast_and_runtime_player_routing()
+	_test_generic_linux_controller_keeps_native_features_idle()
 	print("DS5 native device routing contract tests passed")
 	quit(0)
 
@@ -65,6 +66,15 @@ func _test_startup_broadcast_and_runtime_player_routing() -> void:
 	_assert(_all_player_devices([[6, 1], [2, 2]], 3, [0, 2, 3]) == [0, 2], "explicit multiplayer routes must exclude idle connected pads")
 	_assert(_reverse_player_index([], 3, [1, 3]) == 0, "2D sound ownership must reverse-map an observed solo controller to player zero")
 	_assert(_reverse_player_index([[6, 1], [2, 2]], 2, [0, 2, 3]) == 1, "multiplayer reverse lookup must preserve explicit player ownership")
+
+
+func _test_generic_linux_controller_keeps_native_features_idle() -> void:
+	var source = _read("res://scripts/ds5_vibration_manager.gd")
+	_assert("func _has_connected_dualsense() -> bool:" in source, "native feature gating must inspect connected DualSense devices")
+	_assert("if _speaker_enabled and _has_connected_dualsense():\n\t\t_setup_capture()" in source, "generic Linux pads must not install the DS5 audio capture")
+	_assert("if not _speaker_enabled or not _has_connected_dualsense():" in source, "generic Linux pads must not run speaker retries")
+	_assert("if not _lightbar_enabled or not _has_connected_dualsense():" in source, "generic Linux pads must not load native code for lightbar processing")
+	_assert("Input.start_joy_vibration(device_id" in source, "Steam Deck and generic pads must retain Godot compatibility rumble")
 
 
 func _mapped_devices(players: Array, connected: Array) -> Array:

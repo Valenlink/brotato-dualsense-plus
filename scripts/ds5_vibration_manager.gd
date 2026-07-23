@@ -355,8 +355,11 @@ func _ready():
 	for device_id in Input.get_connected_joypads():
 		_pulse_connected_joypad(device_id)
 
-	# Setup AudioEffectCapture on "Sound" bus
-	_setup_capture()
+	# DS5-only audio/native features stay completely dormant on generic pads.
+	# This keeps Steam Deck, Xbox, Switch and other Linux controllers on the
+	# ordinary Godot rumble path without loading ALSA/hidraw unnecessarily.
+	if _speaker_enabled and _has_connected_dualsense():
+		_setup_capture()
 
 	# Early diagnostic: try loading native DLL now (not just in _process)
 	# so any loading errors show up immediately in the log
@@ -571,6 +574,9 @@ func _config_value_multi(config: Dictionary, keys: Array, fallback):
 
 
 func _diag_check_native():
+	if not _has_connected_dualsense():
+		ModLoaderLog.info("[DS5] No DualSense connected; native speaker/lightbar features remain idle.", LOG_NAME)
+		return
 	var nat = _get_native()
 	if nat == null:
 		ModLoaderLog.error("[DS5] NATIVE DLL NOT AVAILABLE — lightbar and speaker will NOT work. Vibration only.", LOG_NAME)
@@ -646,8 +652,10 @@ func _process(_delta):
 	_audio_diag_track_process_gap()
 	_process_lightbar(_delta)
 
-	if not _speaker_enabled:
+	if not _speaker_enabled or not _has_connected_dualsense():
 		return
+	if _capture == null:
+		_setup_capture()
 	var nat = _get_native()
 	if nat == null:
 		return
@@ -969,6 +977,9 @@ func _pulse_connected_joypad(device_id: int) -> void:
 func _on_joy_connection_changed(device_id: int, connected: bool) -> void:
 	if connected:
 		call_deferred("_pulse_connected_joypad", device_id)
+		if _is_dualsense_device(device_id):
+			_reset_speaker_retry()
+			call_deferred("_diag_check_native")
 		return
 	_last_vibration_time.erase(device_id)
 	_last_vibration_strength.erase(device_id)
@@ -1218,7 +1229,7 @@ func _on_sequence_stage(timer: Timer, stage: Dictionary, mult: float, joypads: A
 
 
 func _process_lightbar(_delta):
-	if not _lightbar_enabled:
+	if not _lightbar_enabled or not _has_connected_dualsense():
 		return
 	var nat = _get_native()
 	if nat == null:
@@ -1810,6 +1821,13 @@ func _is_dualsense_device(device_id: int) -> bool:
 	var is_sony = "4c05" in guid or "054c" in guid
 	var is_dualsense_product = "e60c" in guid or "0ce6" in guid or "f20d" in guid or "0df2" in guid
 	return is_sony and is_dualsense_product
+
+
+func _has_connected_dualsense() -> bool:
+	for device_id in Input.get_connected_joypads():
+		if _is_dualsense_device(device_id):
+			return true
+	return false
 
 
 func _get_native_dualsense_id(device_id: int) -> int:
