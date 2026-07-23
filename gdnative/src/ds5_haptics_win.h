@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 int ds5_haptics_win_open(int device_id, const char *hid_path);
+int ds5_haptics_win_find_waveout_device(const char *hid_path);
 int ds5_haptics_win_is_available(int device_id);
 int ds5_haptics_win_play(int device_id,
 	const float *amplitude_points, int amplitude_count,

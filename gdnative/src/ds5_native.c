@@ -358,10 +358,15 @@ static int _spk_find_and_open(void) {
 	WAVEOUTCAPSA caps;
 	int selected_device = -1;
 	int selected_score = -1;
+	int ds_slot = _open_ds(0);
+	if (ds_slot >= 0 && ds_path[ds_slot] != NULL)
+		selected_device = ds5_haptics_win_find_waveout_device(ds_path[ds_slot]);
 	for (int i = 0; i < ndev; i++) {
 		if (waveOutGetDevCapsA(i, &caps, sizeof(caps)) != MMSYSERR_NOERROR) continue;
 		int score = _spk_windows_device_score(caps.szPname);
-		if (score > selected_score) {
+		fprintf(stderr, "[DS5-SPEAKER] waveout=%d name=%s score=%d%s\n",
+			i, caps.szPname, score, i == selected_device ? " exact" : "");
+		if (selected_device < 0 && score > selected_score) {
 			selected_device = i;
 			selected_score = score;
 		}

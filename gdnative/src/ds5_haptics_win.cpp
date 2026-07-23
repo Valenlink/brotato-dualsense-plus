@@ -2,6 +2,8 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <mmsystem.h>
+#include <mmddk.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <propvarutil.h>
 #include <cfgmgr32.h>
@@ -266,6 +268,62 @@ static IMMDevice *find_dualsense_audio_device(IMMDeviceEnumerator *enumerator,
 		if (result != NULL) break;
 	}
 	release_com(&collection);
+	return result;
+}
+
+extern "C" int ds5_haptics_win_find_waveout_device(const char *hid_path) {
+	GUID container_id;
+	if (!get_hid_container_id(hid_path, &container_id)) return -1;
+
+	HRESULT com_result = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+	IMMDeviceEnumerator *enumerator = NULL;
+	IMMDevice *device = NULL;
+	LPWSTR endpoint_id = NULL;
+	int result = -1;
+
+	HRESULT status = CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL,
+		CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+		reinterpret_cast<void **>(&enumerator));
+	if (SUCCEEDED(status) && enumerator != NULL)
+		device = find_dualsense_audio_device(enumerator, &container_id);
+	if (device != NULL) status = device->GetId(&endpoint_id);
+	else status = E_FAIL;
+
+	if (SUCCEEDED(status) && endpoint_id != NULL) {
+		UINT count = waveOutGetNumDevs();
+		for (UINT index = 0; index < count; index++) {
+			size_t endpoint_size = 0;
+			MMRESULT mm_result = waveOutMessage(
+				reinterpret_cast<HWAVEOUT>(static_cast<UINT_PTR>(index)),
+				DRV_QUERYFUNCTIONINSTANCEIDSIZE,
+				reinterpret_cast<DWORD_PTR>(&endpoint_size), 0);
+			if (mm_result != MMSYSERR_NOERROR
+				|| endpoint_size < sizeof(wchar_t)) continue;
+			wchar_t *waveout_endpoint =
+				reinterpret_cast<wchar_t *>(calloc(1, endpoint_size));
+			if (waveout_endpoint == NULL) continue;
+			mm_result = waveOutMessage(
+				reinterpret_cast<HWAVEOUT>(static_cast<UINT_PTR>(index)),
+				DRV_QUERYFUNCTIONINSTANCEID,
+				reinterpret_cast<DWORD_PTR>(waveout_endpoint),
+				static_cast<DWORD_PTR>(endpoint_size));
+			if (mm_result == MMSYSERR_NOERROR
+				&& _wcsicmp(endpoint_id, waveout_endpoint) == 0)
+				result = static_cast<int>(index);
+			free(waveout_endpoint);
+			if (result >= 0) break;
+		}
+	}
+
+	if (result >= 0)
+		fwprintf(stderr, L"[DS5-SPEAKER] exact endpoint=%ls waveout=%d\n",
+			endpoint_id, result);
+	else
+		fprintf(stderr, "[DS5-SPEAKER] exact HID/audio endpoint mapping unavailable\n");
+	if (endpoint_id != NULL) CoTaskMemFree(endpoint_id);
+	release_com(&device);
+	release_com(&enumerator);
+	if (SUCCEEDED(com_result)) CoUninitialize();
 	return result;
 }
 
