@@ -323,6 +323,7 @@ const DETAIL_EXPLOSION = "explosion"
 const DETAIL_PLAYER_DAMAGE = "player_damage"
 const DETAIL_LANDING = "landing"
 const DETAIL_NOTIFICATION = "notification"
+const PROGRESS_SETTINGS_KEY = "mod_wangerry_dualsense_plus"
 
 # These sounds already have precise event-driven ownership. Ignoring them in
 # the legacy bridge prevents an attack, hit, landing, or UI action from being
@@ -344,7 +345,7 @@ func _ready():
 	if mod_data != null and mod_data.current_config != null:
 		var config = mod_data.current_config.data
 		if config != null:
-			_apply_config(config)
+			_apply_config(_merge_progress_settings(config))
 
 	# Startup/connection acknowledgement is the only broadcast to every
 	# physical controller. Gameplay feedback is routed through CoopService.
@@ -388,7 +389,19 @@ func reload_config_from_mod_loader() -> void:
 	var mod_data = ModLoaderMod.get_mod_data("wangerry-DualSensePlus")
 	if mod_data == null or mod_data.current_config == null:
 		return
-	apply_config_data(mod_data.current_config.data)
+	apply_config_data(_merge_progress_settings(mod_data.current_config.data))
+
+
+func _merge_progress_settings(base_config: Dictionary) -> Dictionary:
+	var merged = base_config.duplicate(true) if base_config != null else {}
+	if ProgressData == null or typeof(ProgressData.settings) != TYPE_DICTIONARY:
+		return merged
+	var saved = ProgressData.settings.get(PROGRESS_SETTINGS_KEY, {})
+	if typeof(saved) != TYPE_DICTIONARY:
+		return merged
+	for key in saved:
+		merged[key] = saved[key]
+	return merged
 
 
 func apply_config_data(config: Dictionary) -> void:

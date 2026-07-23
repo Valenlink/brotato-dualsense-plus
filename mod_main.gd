@@ -113,9 +113,9 @@ func _ensure_default_config() -> void:
 	if mod_data.current_config == null:
 		ModLoaderConfig.set_current_config(default_config)
 		ModLoaderLog.info("Default config activated for DualSensePlus.", LOG_NAME)
-		return
 
-	_migrate_reduced_vibration_defaults(mod_data.current_config)
+	if mod_data.current_config != null and str(mod_data.current_config.name) != ModLoaderConfig.DEFAULT_CONFIG_NAME:
+		_migrate_reduced_vibration_defaults(mod_data.current_config)
 
 
 func _migrate_reduced_vibration_defaults(current_config) -> void:

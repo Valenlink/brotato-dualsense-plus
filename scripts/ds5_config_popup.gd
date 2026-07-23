@@ -2,6 +2,7 @@ extends PopupPanel
 class_name DS5ConfigPopup
 
 const MOD_ID = "wangerry-DualSensePlus"
+const PROGRESS_SETTINGS_KEY = "mod_wangerry_dualsense_plus"
 const MENU_FONT_PATH = "res://resources/fonts/actual/base/font_menus.tres"
 const TOGGLE_FONT_PATH = "res://resources/fonts/actual/base/font_40_outline.tres"
 const BUTTON_HOVER_STYLE_PATH = "res://resources/themes/button_styles/button_hover.tres"
@@ -464,7 +465,7 @@ func _load_config_into_ui() -> void:
 		return
 
 	_updating_ui = true
-	var config = mod_data.current_config.data
+	var config = _merge_progress_settings(mod_data.current_config.data)
 	for def in SETTING_DEFS:
 		var control = _controls.get(def.key, null)
 		if control == null:
@@ -523,6 +524,11 @@ func _write_setting(def: Dictionary, value, save_now: bool = true) -> void:
 	if def.has("legacy_key") and str(def.legacy_key) != "":
 		config[def.legacy_key] = value
 	mod_data.current_config.data = config
+	var saved_config = _get_progress_settings()
+	saved_config[def.key] = value
+	if def.has("legacy_key") and str(def.legacy_key) != "":
+		saved_config[def.legacy_key] = value
+	_set_progress_settings(saved_config)
 
 	if save_now:
 		_save_and_apply(str(def.key))
@@ -534,7 +540,7 @@ func _save_and_apply(preview_key: String = "") -> void:
 		return
 	var manager = _get_manager()
 	if manager != null and manager.has_method("apply_config_data"):
-		manager.apply_config_data(mod_data.current_config.data)
+		manager.apply_config_data(_merge_progress_settings(mod_data.current_config.data))
 		if preview_key != "" and manager.has_method("preview_setting"):
 			manager.preview_setting(preview_key)
 	_schedule_config_save()
@@ -554,11 +560,33 @@ func _schedule_config_save() -> void:
 func _persist_config_if_current(generation: int) -> void:
 	if generation != _save_generation:
 		return
-	var mod_data = _get_mod_data()
-	if mod_data == null or mod_data.current_config == null:
+	if ProgressData == null or typeof(ProgressData.settings) != TYPE_DICTIONARY:
+		ModLoaderLog.error("[DS5] ProgressData settings unavailable; config was not saved.", MOD_ID)
 		return
-	if not mod_data.current_config.save_to_file():
-		ModLoaderLog.error("[DS5] Failed to save config.", MOD_ID)
+	ProgressData.save_settings()
+
+
+func _get_progress_settings() -> Dictionary:
+	if ProgressData == null or typeof(ProgressData.settings) != TYPE_DICTIONARY:
+		return {}
+	var saved = ProgressData.settings.get(PROGRESS_SETTINGS_KEY, {})
+	if typeof(saved) != TYPE_DICTIONARY:
+		return {}
+	return saved.duplicate(true)
+
+
+func _set_progress_settings(saved_config: Dictionary) -> void:
+	if ProgressData == null or typeof(ProgressData.settings) != TYPE_DICTIONARY:
+		return
+	ProgressData.settings[PROGRESS_SETTINGS_KEY] = saved_config.duplicate(true)
+
+
+func _merge_progress_settings(base_config: Dictionary) -> Dictionary:
+	var merged = base_config.duplicate(true) if base_config != null else {}
+	var saved = _get_progress_settings()
+	for key in saved:
+		merged[key] = saved[key]
+	return merged
 
 
 func _update_value_label(def: Dictionary, raw_value: float) -> void:
