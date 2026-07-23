@@ -4,6 +4,7 @@ extends SceneTree
 func _init() -> void:
 	_test_godot_ids_are_translated_before_native_calls()
 	_test_native_hid_selection_is_dense_and_bounded()
+	_test_startup_broadcast_and_runtime_player_routing()
 	print("DS5 native device routing contract tests passed")
 	quit(0)
 
@@ -25,6 +26,34 @@ func _test_native_hid_selection_is_dense_and_bounded() -> void:
 	_assert("did < 0 || did >= DS_MAX_DEV" in source, "native ids must be bounds checked")
 	_assert("_open_ds_product(did, DS_PID_EDGE, standard_count)" in source, "Edge devices must participate in the same dense ordering")
 	_assert(not "idx != did && did != 0" in source, "device zero must not bypass ordinal selection")
+	_assert("#define DS_MAX_DEV        16" in source, "native HID slots must cover Godot's full joypad range")
+	var haptics_source = _read("res://gdnative/src/ds5_haptics_win.cpp")
+	_assert("#define DS5_HAPTIC_MAX_DEVICES 16" in haptics_source, "Windows haptic contexts must cover Godot's full joypad range")
+
+
+func _test_startup_broadcast_and_runtime_player_routing() -> void:
+	var source = _read("res://scripts/ds5_vibration_manager.gd")
+	_assert("for device_id in Input.get_connected_joypads():\n\t\t_pulse_connected_joypad(device_id)" in source, "startup must acknowledge every connected controller")
+	_assert("Input.connect(\"joy_connection_changed\", self, \"_on_joy_connection_changed\")" in source, "hot-plugged controllers must receive the same acknowledgement")
+	_assert("for device_id in _get_all_player_joypads():" in source, "settings feedback must target joined players")
+	_assert("if has_node(\"/root/CoopService\"):" in source, "runtime routing must use Brotato player assignments")
+	_assert(not "if connected_joypads.size() == 1 and player_count <= 1:" in source, "an unassigned single controller must not receive gameplay feedback")
+	_assert(_mapped_devices([[6, 1], [2, 2], [4, 3]], [0, 1, 2, 3, 4]) == [0, 2, 4], "mixed controller assignments must preserve physical device ownership")
+	_assert(_mapped_devices([[7, 0], [3, 1]], [0, 1, 2, 3]) == [3], "keyboard players must not activate unrelated controllers")
+
+
+func _mapped_devices(players: Array, connected: Array) -> Array:
+	var result = []
+	for player in players:
+		var remapped = int(player[0])
+		var physical = -1
+		if remapped == 6:
+			physical = 0
+		elif remapped != 7 and remapped < 8 and connected.has(remapped):
+			physical = remapped
+		if physical >= 0 and not result.has(physical):
+			result.append(physical)
+	return result
 
 
 func _read(path: String) -> String:

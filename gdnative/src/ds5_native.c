@@ -63,7 +63,7 @@ const godot_gdnative_ext_net_api_struct           *_gdnative_wrapper_net_api_str
 #define DS_PID_EDGE       0x0DF2
 #define DS_LED_REPORT_SZ  63
 #define DS_LED_RID        0x02
-#define DS_MAX_DEV        4
+#define DS_MAX_DEV        16
 
 static hid_device *ds_h[DS_MAX_DEV]   = {NULL};
 static int         ds_id[DS_MAX_DEV]  = {-1,-1,-1,-1};

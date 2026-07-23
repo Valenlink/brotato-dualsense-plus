@@ -344,13 +344,12 @@ func _ready():
 		if config != null:
 			_apply_config(config)
 
-	# Start-up vibration
-	var joypads = Input.get_connected_joypads()
-	if not joypads.empty():
-		for device_id in joypads:
-			var controller_mult = _get_controller_intensity_mult(device_id)
-			Input.start_joy_vibration(device_id, clamp(0.4 * controller_mult, 0.0, 1.0), clamp(0.6 * controller_mult, 0.0, 1.0), 0.15)
-			_record_vibration_time(device_id, 0.6 * controller_mult)
+	# Startup/connection acknowledgement is the only broadcast to every
+	# physical controller. Gameplay feedback is routed through CoopService.
+	if not Input.is_connected("joy_connection_changed", self, "_on_joy_connection_changed"):
+		Input.connect("joy_connection_changed", self, "_on_joy_connection_changed")
+	for device_id in Input.get_connected_joypads():
+		_pulse_connected_joypad(device_id)
 
 	# Setup AudioEffectCapture on "Sound" bus
 	_setup_capture()
@@ -451,7 +450,7 @@ func _preview_vibration(setting_key: String) -> void:
 	if now - _last_vibration_preview_msec < 80:
 		return
 	_last_vibration_preview_msec = now
-	for device_id in Input.get_connected_joypads():
+	for device_id in _get_all_player_joypads():
 		var mult = _get_preview_vibration_mult(setting_key, device_id)
 		var preview_pattern = _get_preview_haptic_pattern(setting_key)
 		if not _play_advanced_haptic(preview_pattern, mult, device_id, -1, null):
@@ -915,28 +914,42 @@ func _get_target_joypads(context: String, is_2d: bool, position) -> Array:
 
 func _get_all_player_joypads() -> Array:
 	var result = []
-	if has_node("/root/CoopService") and CoopService.connected_players.size() > 0:
+	if has_node("/root/CoopService"):
 		for player_index in range(CoopService.connected_players.size()):
 			for device_id in _get_joypads_for_player(player_index):
 				if not result.has(device_id):
 					result.append(device_id)
-	if result.empty():
-		result = Input.get_connected_joypads()
+		return result
+	# CoopService is always present in Brotato. This fallback only keeps the
+	# manager usable in isolated harnesses without broadcasting in the game.
+	for device_id in Input.get_connected_joypads():
+		if not result.has(device_id):
+			result.append(device_id)
 	return result
 
 
 func _get_joypads_for_player(player_index: int) -> Array:
 	var device_id = _get_physical_joypad_for_player(player_index)
 	if device_id < 0:
-		# v1.0 vibrated connected pads directly. Preserve that behavior for a
-		# single-player session when CoopService registered the player as keyboard
-		# or has not populated its remapped device yet.
-		var connected_joypads = Input.get_connected_joypads()
-		var player_count = CoopService.connected_players.size() if has_node("/root/CoopService") else 0
-		if connected_joypads.size() == 1 and player_count <= 1:
-			return [connected_joypads[0]]
 		return []
 	return [device_id]
+
+
+func _pulse_connected_joypad(device_id: int) -> void:
+	if not _vibration_enabled or not Input.get_connected_joypads().has(device_id):
+		return
+	var controller_mult = _get_controller_intensity_mult(device_id)
+	Input.start_joy_vibration(device_id, clamp(0.4 * controller_mult, 0.0, 1.0), clamp(0.6 * controller_mult, 0.0, 1.0), 0.15)
+	_record_vibration_time(device_id, 0.6 * controller_mult)
+
+
+func _on_joy_connection_changed(device_id: int, connected: bool) -> void:
+	if connected:
+		call_deferred("_pulse_connected_joypad", device_id)
+		return
+	_last_vibration_time.erase(device_id)
+	_last_vibration_strength.erase(device_id)
+	_advanced_haptics_retry_after.erase(device_id)
 
 
 func _get_physical_joypad_for_player(player_index: int) -> int:
