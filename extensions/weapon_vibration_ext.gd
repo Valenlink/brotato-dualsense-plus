@@ -1,5 +1,7 @@
 extends "res://weapons/weapon.gd"
 
+const DS5_MOD_ROOT = "res://mods-unpacked/wangerry-DualSensePlus"
+
 var _ds5_vibration_bus = null
 var _ds5_weapon_profiles = null
 var _ds5_directional_haptics = null
@@ -189,8 +191,7 @@ func _ds5_get_current_motion() -> String:
 func _ds5_get_weapon_profiles():
 	if _ds5_weapon_profiles != null:
 		return _ds5_weapon_profiles
-	var mod_root = get_script().resource_path.get_base_dir().get_base_dir()
-	var profile_script = load(mod_root.plus_file("scripts/ds5_weapon_profiles.gd"))
+	var profile_script = load(DS5_MOD_ROOT.plus_file("scripts/ds5_weapon_profiles.gd"))
 	if profile_script == null:
 		return null
 	_ds5_weapon_profiles = Reference.new()
@@ -201,8 +202,7 @@ func _ds5_get_weapon_profiles():
 func _ds5_get_directional_haptics():
 	if _ds5_directional_haptics != null:
 		return _ds5_directional_haptics
-	var mod_root = get_script().resource_path.get_base_dir().get_base_dir()
-	var direction_script = load(mod_root.plus_file("scripts/ds5_directional_haptics.gd"))
+	var direction_script = load(DS5_MOD_ROOT.plus_file("scripts/ds5_directional_haptics.gd"))
 	if direction_script == null:
 		return null
 	_ds5_directional_haptics = Reference.new()

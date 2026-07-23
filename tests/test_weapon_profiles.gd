@@ -120,6 +120,8 @@ func _test_weapon_extension_uses_optional_melee_property_safely() -> void:
 	_assert(file.open("res://extensions/weapon_vibration_ext.gd", File.READ) == OK, "weapon extension source must be readable")
 	var source = file.get_as_text()
 	file.close()
+	_assert('const DS5_MOD_ROOT = "res://mods-unpacked/wangerry-DualSensePlus"' in source, "weapon helpers must resolve from the mounted mod root")
+	_assert(not "get_script().resource_path.get_base_dir()" in source, "the installed extension script path must not be mistaken for the mod root")
 	_assert("var attack_type = get(\"next_attack_type\")" in source, "base Weapon extension must dynamically read the MeleeWeapon-only property")
 	_assert(not "int(next_attack_type)" in source, "base Weapon extension must not directly reference a MeleeWeapon-only property")
 
