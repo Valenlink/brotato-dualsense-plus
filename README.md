@@ -110,6 +110,14 @@ bash deploy.sh
 
 Linux 版现在也支持扬声器音效，底层走 ALSA；Windows 版继续使用 waveOut。
 
+### Steam Workshop 命令行发布
+
+```bash
+./publish_workshop.sh "v1.2.16: 本次更新说明"
+```
+
+脚本会先运行完整测试并重新打包，再通过 SteamCMD 更新现有 Workshop 项目。首次运行可能要求输入 Steam 密码和 Steam Guard 验证码，凭据不会写入仓库。可通过 `STEAM_USERNAME=账户名` 指定账号；已确认包无变化时可加 `SKIP_PACKAGE=1` 跳过测试和打包。
+
 ## 技术要点
 
 - **采样率重采样**：Godot Mix Rate → 48kHz（DualSense 扬声器原生采样率）

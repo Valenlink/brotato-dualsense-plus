@@ -111,6 +111,14 @@ bash deploy.sh
 
 Linux builds now include speaker audio support via ALSA; Windows keeps using waveOut.
 
+### Publish to Steam Workshop from the command line
+
+```bash
+./publish_workshop.sh "v1.2.16: release notes"
+```
+
+The script runs the full test/package pipeline first, then updates the existing Workshop item through SteamCMD. The first run may prompt for the Steam password and Steam Guard code; credentials are never stored in the repository. Override the account with `STEAM_USERNAME=account`, or use `SKIP_PACKAGE=1` when the package has already been verified.
+
 ## Technical Notes
 
 - **Sample rate resampling**: Godot Mix Rate → 48kHz (DualSense speaker native)
