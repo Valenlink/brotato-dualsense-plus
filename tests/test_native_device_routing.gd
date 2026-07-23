@@ -71,6 +71,11 @@ func _test_startup_broadcast_and_runtime_player_routing() -> void:
 func _test_generic_linux_controller_keeps_native_features_idle() -> void:
 	var source = _read("res://scripts/ds5_vibration_manager.gd")
 	_assert("func _has_connected_dualsense() -> bool:" in source, "native feature gating must inspect connected DualSense devices")
+	_assert("func _is_steam_deck_device(device_id: int) -> bool:" in source, "Steam Deck must be identified independently of its Xbox display name")
+	_assert('OS.get_environment("SteamDeck") != "1"' in source, "Steam Deck detection must use Steam's runtime marker")
+	_assert('var is_valve = "de28" in guid or "28de" in guid' in source, "Steam Deck virtual input must require Valve VID")
+	_assert('var is_deck_virtual_pad = "ff11" in guid or "11ff" in guid' in source, "Steam Deck virtual input must require the Deck product id")
+	_assert("if _is_steam_deck_device(device_id):\n\t\treturn _controller_steamdeck_mult" in source, "Deck strength must win over the Xbox-looking virtual device name")
 	_assert("if _speaker_enabled and _has_connected_dualsense():\n\t\t_setup_capture()" in source, "generic Linux pads must not install the DS5 audio capture")
 	_assert("if not _speaker_enabled or not _has_connected_dualsense():" in source, "generic Linux pads must not run speaker retries")
 	_assert("if not _lightbar_enabled or not _has_connected_dualsense():" in source, "generic Linux pads must not load native code for lightbar processing")

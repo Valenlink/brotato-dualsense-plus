@@ -902,13 +902,27 @@ func _get_detail_intensity_mult(context: String, detail: String) -> float:
 
 func _get_controller_intensity_mult(device_id: int) -> float:
 	var joy_name = Input.get_joy_name(device_id).to_lower()
-	if "steam" in joy_name and "deck" in joy_name:
+	if _is_steam_deck_device(device_id):
 		return _controller_steamdeck_mult
 	if "dualsense" in joy_name or "ps5" in joy_name or "playstation" in joy_name or "ps4" in joy_name:
 		return _controller_dualsense_mult
 	if "xbox" in joy_name or "xinput" in joy_name:
 		return _controller_xbox_mult
 	return _controller_generic_mult
+
+
+func _is_steam_deck_device(device_id: int) -> bool:
+	if OS.get_name() != "X11" or OS.get_environment("SteamDeck") != "1":
+		return false
+	var joy_name = Input.get_joy_name(device_id).to_lower()
+	if "steam" in joy_name and "deck" in joy_name:
+		return true
+	# In Gaming Mode Steam Input exposes the built-in controls as an Xbox 360
+	# pad. Its virtual device keeps Valve VID 28de and product 11ff in the GUID.
+	var guid = Input.get_joy_guid(device_id).to_lower()
+	var is_valve = "de28" in guid or "28de" in guid
+	var is_deck_virtual_pad = "ff11" in guid or "11ff" in guid
+	return is_valve and is_deck_virtual_pad
 
 
 func _get_target_joypads(context: String, is_2d: bool, position) -> Array:
@@ -970,6 +984,11 @@ func _pulse_connected_joypad(device_id: int) -> void:
 	if not _vibration_enabled or not Input.get_connected_joypads().has(device_id):
 		return
 	var controller_mult = _get_controller_intensity_mult(device_id)
+	ModLoaderLog.info("[DS5-CONTROLLER] device=" + str(device_id) \
+		+ " name=" + Input.get_joy_name(device_id) \
+		+ " guid=" + Input.get_joy_guid(device_id) \
+		+ " steamdeck=" + str(_is_steam_deck_device(device_id)) \
+		+ " multiplier=" + str(controller_mult), LOG_NAME)
 	Input.start_joy_vibration(device_id, clamp(0.4 * controller_mult, 0.0, 1.0), clamp(0.6 * controller_mult, 0.0, 1.0), 0.15)
 	_record_vibration_time(device_id, 0.6 * controller_mult)
 
