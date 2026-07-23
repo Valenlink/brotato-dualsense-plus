@@ -580,7 +580,8 @@ func _try_open_advanced_haptics() -> void:
 		return
 	var opened_devices = 0
 	for device_id in Input.get_connected_joypads():
-		if _is_dualsense_device(device_id) and nat.ds5_haptics_open(device_id):
+		var native_device_id = _get_native_dualsense_id(device_id)
+		if native_device_id >= 0 and nat.ds5_haptics_open(native_device_id):
 			opened_devices += 1
 	_advanced_haptics_available = opened_devices > 0
 	if _advanced_haptics_available:
@@ -1193,7 +1194,10 @@ func _process_lightbar(_delta):
 
 		if abs(color.r - current.r) > 0.005 or abs(color.g - current.g) > 0.005 or abs(color.b - current.b) > 0.005:
 			_lightbar_current[pi] = color
-			nat.ds5_set_lightbar(pi, color.r, color.g, color.b)
+			var physical_device_id = _get_physical_joypad_for_player(pi)
+			var native_device_id = _get_native_dualsense_id(physical_device_id)
+			if native_device_id >= 0:
+				nat.ds5_set_lightbar(native_device_id, color.r, color.g, color.b)
 
 
 func lightbar_reset(player_index: int = 0):
@@ -1387,7 +1391,9 @@ func _set_lightbar(device_id: int, r: float, g: float, b: float):
 
 	if nat == null: return
 
-	nat.ds5_set_lightbar(device_id, r, g, b)
+	var native_device_id = _get_native_dualsense_id(device_id)
+	if native_device_id >= 0:
+		nat.ds5_set_lightbar(native_device_id, r, g, b)
 
 
 
@@ -1594,12 +1600,15 @@ func _play_advanced_haptic(pattern: int, intensity: float, device_id: int, playe
 	var nat = _get_native()
 	if nat == null or not nat.has_method("ds5_haptics_is_available"):
 		return false
-	if not nat.ds5_haptics_is_available(device_id):
+	var native_device_id = _get_native_dualsense_id(device_id)
+	if native_device_id < 0:
+		return false
+	if not nat.ds5_haptics_is_available(native_device_id):
 		var now = OS.get_ticks_msec()
 		if now < int(_advanced_haptics_retry_after.get(device_id, 0)):
 			return false
 		_advanced_haptics_retry_after[device_id] = now + 5000
-		if not nat.ds5_haptics_open(device_id):
+		if not nat.ds5_haptics_open(native_device_id):
 			return false
 		_advanced_haptics_retry_after.erase(device_id)
 		_advanced_haptics_available = true
@@ -1620,7 +1629,7 @@ func _play_advanced_haptic(pattern: int, intensity: float, device_id: int, playe
 	var pitch_scale = _get_advanced_haptic_pitch(pattern)
 	var stereo_gains = _get_advanced_haptic_stereo_gains(player_index, position)
 	return bool(nat.ds5_haptics_play(
-		device_id,
+		native_device_id,
 		haptic_data.amplitude,
 		haptic_data.frequency,
 		clamp(intensity, 0.0, 1.35),
@@ -1721,6 +1730,17 @@ func _get_advanced_haptic_pitch(pattern: int) -> float:
 func _is_dualsense_device(device_id: int) -> bool:
 	var joy_name = Input.get_joy_name(device_id).to_lower()
 	return "dualsense" in joy_name or "ps5" in joy_name or "playstation" in joy_name or "wireless controller" in joy_name
+
+
+func _get_native_dualsense_id(device_id: int) -> int:
+	if device_id < 0 or not _is_dualsense_device(device_id):
+		return -1
+	var dualsense_device_ids = []
+	for connected_device_id in Input.get_connected_joypads():
+		if _is_dualsense_device(connected_device_id):
+			dualsense_device_ids.append(connected_device_id)
+	dualsense_device_ids.sort()
+	return dualsense_device_ids.find(device_id)
 
 
 func trigger_parachute_landing(player_index: int = 0):

@@ -121,50 +121,54 @@ static void _store_ds_path(int slot, const char *path) {
 	if (ds_path[slot] != NULL) memcpy(ds_path[slot], path, length);
 }
 
-static int _open_ds(int did) {
-	int s = _find_slot(did);
-	if (s >= 0) return s;
-	if (!g_ok) return -1;
-
-	struct hid_device_info *devs, *cur;
-
-	devs = hid_enumerate(DS_VID, DS_PID);
-	int idx = 0;
-	for (cur = devs; cur; cur = cur->next, idx++) {
-		if (idx != did && did != 0) continue;
+static int _open_ds_product(int logical_id, unsigned short product_id,
+	int product_offset)
+{
+	struct hid_device_info *devs = hid_enumerate(DS_VID, product_id);
+	struct hid_device_info *cur;
+	int product_index = 0;
+	for (cur = devs; cur; cur = cur->next, product_index++) {
+		if (product_offset + product_index != logical_id) continue;
 		hid_device *h = hid_open_path(cur->path);
-		if (!h) continue;
-		for (int i = 0; i < DS_MAX_DEV; i++) {
-			if (!ds_h[i]) {
-				ds_h[i] = h; ds_id[i] = did;
-				_store_ds_path(i, cur->path);
-				_led_init(i); _led_send(i);
-				hid_free_enumeration(devs);
-				return i;
-			}
+		if (h == NULL) break;
+		for (int slot = 0; slot < DS_MAX_DEV; slot++) {
+			if (ds_h[slot] != NULL) continue;
+			ds_h[slot] = h;
+			ds_id[slot] = logical_id;
+			_store_ds_path(slot, cur->path);
+			_led_init(slot);
+			_led_send(slot);
+			hid_free_enumeration(devs);
+			return slot;
 		}
-		hid_close(h); break;
-	}
-	hid_free_enumeration(devs);
-
-	/* Edge */
-	devs = hid_enumerate(DS_VID, DS_PID_EDGE);
-	for (cur = devs; cur; cur = cur->next) {
-		hid_device *h = hid_open_path(cur->path);
-		if (!h) continue;
-		for (int i = 0; i < DS_MAX_DEV; i++) {
-			if (!ds_h[i]) {
-				ds_h[i] = h; ds_id[i] = did;
-				_store_ds_path(i, cur->path);
-				_led_init(i); _led_send(i);
-				hid_free_enumeration(devs);
-				return i;
-			}
-		}
-		hid_close(h); break;
+		hid_close(h);
+		break;
 	}
 	hid_free_enumeration(devs);
 	return -1;
+}
+
+static int _count_ds_product(unsigned short product_id) {
+	struct hid_device_info *devs = hid_enumerate(DS_VID, product_id);
+	int count = 0;
+	for (struct hid_device_info *cur = devs; cur; cur = cur->next) count++;
+	hid_free_enumeration(devs);
+	return count;
+}
+
+static int _open_ds(int did) {
+	int s = _find_slot(did);
+	if (s >= 0) return s;
+	if (!g_ok || did < 0 || did >= DS_MAX_DEV) return -1;
+
+	/* did is a dense DualSense-only logical index supplied by GDScript, not
+	   Godot's global joypad id. Enumerate both supported product families in
+	   a stable order so an Xbox occupying joypad 0 cannot shift the HID pick,
+	   and so multiple Edge controllers do not all reopen the first device. */
+	int standard_count = _count_ds_product(DS_PID);
+	s = _open_ds_product(did, DS_PID, 0);
+	if (s >= 0) return s;
+	return _open_ds_product(did, DS_PID_EDGE, standard_count);
 }
 
 /* ================================================================
