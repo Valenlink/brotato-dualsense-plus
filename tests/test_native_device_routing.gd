@@ -79,7 +79,14 @@ func _test_generic_linux_controller_keeps_native_features_idle() -> void:
 	_assert("if _speaker_enabled and _has_connected_dualsense():\n\t\t_setup_capture()" in source, "generic Linux pads must not install the DS5 audio capture")
 	_assert("if not _speaker_enabled or not _has_connected_dualsense():" in source, "generic Linux pads must not run speaker retries")
 	_assert("if not _lightbar_enabled or not _has_connected_dualsense():" in source, "generic Linux pads must not load native code for lightbar processing")
-	_assert("Input.start_joy_vibration(device_id" in source, "Steam Deck and generic pads must retain Godot compatibility rumble")
+	_assert("func _start_compat_vibration(device_id: int, weak: float, strong: float, duration: float) -> void:" in source, "all compatibility rumble must pass through one platform output")
+	_assert('steam.has_method("getControllerForGamepadIndex")' in source, "Deck output must resolve its Steam Input handle from the Godot gamepad index")
+	_assert('steam.has_method("triggerVibration")' in source, "Deck output must use Steam traditional rumble rather than touchpad pulses")
+	_assert('steam.call("triggerVibration", handle, left_speed, right_speed)' in source, "Deck output must send full-range direct Steam rumble")
+	_assert('steam.call("triggerVibration", handle, 0, 0)' in source, "Deck rumble must be explicitly stopped after its duration")
+	_assert("_process_steam_rumble_stops()" in source, "Deck rumble stop deadlines must be serviced even without DualSense audio")
+	_assert("Input.start_joy_vibration(device_id, weak, strong, duration)" in source, "generic pads and unavailable Steam Input must retain Godot FF_RUMBLE fallback")
+	_assert(not "triggerRepeatedHapticPulse" in source, "Deck gameplay must never target the touchpad-only haptic pulse API")
 
 
 func _mapped_devices(players: Array, connected: Array) -> Array:

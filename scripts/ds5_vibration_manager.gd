@@ -265,6 +265,13 @@ var _last_vibration_strength = {}
 var _solo_active_joypad_id = -1
 
 var _vibration_cooldown_ms = 5
+var _steam_input = null
+var _steam_input_ready = false
+var _steam_input_tried = false
+var _steam_input_retry_after_msec = 0
+var _steam_input_warning_logged = false
+var _steam_rumble_handles = {}
+var _steam_rumble_deadlines_msec = {}
 
 var _lightbar_current = {}
 var _lightbar_target = {}
@@ -473,7 +480,7 @@ func _preview_vibration(setting_key: String) -> void:
 		var mult = _get_preview_vibration_mult(setting_key, device_id)
 		var preview_pattern = _get_preview_haptic_pattern(setting_key)
 		if not _play_advanced_haptic(preview_pattern, mult, device_id, -1, null):
-			Input.start_joy_vibration(device_id, clamp(0.22 * mult, 0.0, 1.0), clamp(0.45 * mult, 0.0, 1.0), 0.12)
+			_start_compat_vibration(device_id, clamp(0.22 * mult, 0.0, 1.0), clamp(0.45 * mult, 0.0, 1.0), 0.12)
 
 
 func _get_preview_haptic_pattern(setting_key: String) -> int:
@@ -651,6 +658,7 @@ func _exit_tree() -> void:
 func _process(_delta):
 	_audio_diag_track_process_gap()
 	_process_lightbar(_delta)
+	_process_steam_rumble_stops()
 
 	if not _speaker_enabled or not _has_connected_dualsense():
 		return
@@ -815,7 +823,7 @@ func trigger_vibration_by_sound(sound_path: String, is_2d: bool, position = null
 			var st = _compute_stereo(position, w, s, player_index); w = st.w; s = st.s
 		if w < 0.02 and s < 0.02:
 			continue
-		Input.start_joy_vibration(device_id, w, s, d)
+		_start_compat_vibration(device_id, w, s, d)
 		_record_vibration_time(device_id, s)
 		if cfg.pattern == Pattern.RHYTHMIC:
 			_trigger_rhythmic(device_id, w, s)
@@ -925,6 +933,95 @@ func _is_steam_deck_device(device_id: int) -> bool:
 	return is_valve and is_deck_virtual_pad
 
 
+func _get_steam_input():
+	if _steam_input_ready:
+		return _steam_input
+	var now = OS.get_ticks_msec()
+	if _steam_input_tried and now < _steam_input_retry_after_msec:
+		return null
+	_steam_input_tried = true
+	_steam_input_retry_after_msec = now + 2000
+	if not Engine.has_singleton("Steam"):
+		return null
+	var steam = Engine.get_singleton("Steam")
+	if steam == null or not steam.has_method("getControllerForGamepadIndex") or not steam.has_method("triggerVibration"):
+		return null
+	if steam.has_method("inputInit") and not bool(steam.call("inputInit")):
+		if not _steam_input_warning_logged:
+			_steam_input_warning_logged = true
+			ModLoaderLog.warning("[DS5-STEAM-RUMBLE] Steam Input initialization failed; using Godot FF_RUMBLE fallback and retrying.", LOG_NAME)
+		return null
+	_steam_input = steam
+	_steam_input_ready = true
+	_steam_input_warning_logged = false
+	ModLoaderLog.info("[DS5-STEAM-RUMBLE] Direct Steam Input rumble ready for Steam Deck.", LOG_NAME)
+	return _steam_input
+
+
+func _get_steam_rumble_handle(device_id: int) -> int:
+	if _steam_rumble_handles.has(device_id):
+		return int(_steam_rumble_handles[device_id])
+	var steam = _get_steam_input()
+	if steam == null:
+		return 0
+	var handle = int(steam.call("getControllerForGamepadIndex", device_id))
+	if handle != 0:
+		_steam_rumble_handles[device_id] = handle
+	return handle
+
+
+func _start_steam_deck_vibration(device_id: int, weak: float, strong: float, duration: float) -> bool:
+	if not _is_steam_deck_device(device_id):
+		return false
+	var steam = _get_steam_input()
+	var handle = _get_steam_rumble_handle(device_id)
+	if steam == null or handle == 0:
+		return false
+	# Steam's traditional rumble API follows XInput ordering: the left motor
+	# carries the strong channel and the right motor carries the weak channel.
+	# Steam Deck emulates both through its built-in LRA actuators.
+	var left_speed = int(round(clamp(strong, 0.0, 1.0) * 65535.0))
+	var right_speed = int(round(clamp(weak, 0.0, 1.0) * 65535.0))
+	steam.call("triggerVibration", handle, left_speed, right_speed)
+	if duration > 0.0:
+		_steam_rumble_deadlines_msec[device_id] = OS.get_ticks_msec() + int(ceil(duration * 1000.0))
+	else:
+		_steam_rumble_deadlines_msec.erase(device_id)
+	return true
+
+
+func _start_compat_vibration(device_id: int, weak: float, strong: float, duration: float) -> void:
+	if _start_steam_deck_vibration(device_id, weak, strong, duration):
+		return
+	Input.start_joy_vibration(device_id, weak, strong, duration)
+
+
+func _stop_steam_deck_vibration(device_id: int) -> bool:
+	if not _is_steam_deck_device(device_id):
+		return false
+	var steam = _get_steam_input()
+	var handle = _get_steam_rumble_handle(device_id)
+	if steam == null or handle == 0:
+		return false
+	steam.call("triggerVibration", handle, 0, 0)
+	_steam_rumble_deadlines_msec.erase(device_id)
+	return true
+
+
+func _stop_compat_vibration(device_id: int) -> void:
+	if not _stop_steam_deck_vibration(device_id):
+		Input.stop_joy_vibration(device_id)
+
+
+func _process_steam_rumble_stops() -> void:
+	if _steam_rumble_deadlines_msec.empty():
+		return
+	var now = OS.get_ticks_msec()
+	for device_id in _steam_rumble_deadlines_msec.keys():
+		if now >= int(_steam_rumble_deadlines_msec[device_id]):
+			_stop_steam_deck_vibration(int(device_id))
+
+
 func _get_target_joypads(context: String, is_2d: bool, position) -> Array:
 	if context == CONTEXT_BATTLE and is_2d and position != null and typeof(position) == TYPE_VECTOR2:
 		var nearest_player = _get_nearest_player_index(position)
@@ -989,7 +1086,7 @@ func _pulse_connected_joypad(device_id: int) -> void:
 		+ " guid=" + Input.get_joy_guid(device_id) \
 		+ " steamdeck=" + str(_is_steam_deck_device(device_id)) \
 		+ " multiplier=" + str(controller_mult), LOG_NAME)
-	Input.start_joy_vibration(device_id, clamp(0.4 * controller_mult, 0.0, 1.0), clamp(0.6 * controller_mult, 0.0, 1.0), 0.15)
+	_start_compat_vibration(device_id, clamp(0.4 * controller_mult, 0.0, 1.0), clamp(0.6 * controller_mult, 0.0, 1.0), 0.15)
 	_record_vibration_time(device_id, 0.6 * controller_mult)
 
 
@@ -1003,6 +1100,8 @@ func _on_joy_connection_changed(device_id: int, connected: bool) -> void:
 	_last_vibration_time.erase(device_id)
 	_last_vibration_strength.erase(device_id)
 	_advanced_haptics_retry_after.erase(device_id)
+	_steam_rumble_handles.erase(device_id)
+	_steam_rumble_deadlines_msec.erase(device_id)
 	if _solo_active_joypad_id == device_id:
 		_solo_active_joypad_id = -1
 
@@ -1197,9 +1296,9 @@ func _trigger_rhythmic(device_id: int, w: float, s: float):
 
 func _on_rhythmic_tick(timer: Timer, device_id: int, w: float, s: float):
 
-	Input.stop_joy_vibration(device_id)
+	_stop_compat_vibration(device_id)
 
-	Input.start_joy_vibration(device_id, w, s, PATTERN_DEFS[Pattern.RHYTHMIC].duration)
+	_start_compat_vibration(device_id, w, s, PATTERN_DEFS[Pattern.RHYTHMIC].duration)
 
 	var remaining = int(timer.get_meta("remaining_ticks")) - 1
 	timer.set_meta("remaining_ticks", remaining)
@@ -1243,7 +1342,7 @@ func _on_sequence_stage(timer: Timer, stage: Dictionary, mult: float, joypads: A
 		var s = clamp(stage.strong * mult * total_mult, 0.0, 1.0)
 		if w < 0.02 and s < 0.02:
 			continue
-		Input.start_joy_vibration(device_id, w, s, stage.duration)
+		_start_compat_vibration(device_id, w, s, stage.duration)
 		_record_vibration_time(device_id, s)
 
 
@@ -1645,7 +1744,7 @@ func _trigger_sweep_for_player(player_index: int, mult: float, detail: String, p
 			_record_vibration_time(device_id, mult * total_mult)
 		else:
 			var pattern = PATTERN_DEFS[Pattern.SWEEP_RELEASE]
-			Input.start_joy_vibration(device_id, clamp(pattern.weak * mult * total_mult, 0.0, 1.0), clamp(pattern.strong * mult * total_mult, 0.0, 1.0), pattern.duration)
+			_start_compat_vibration(device_id, clamp(pattern.weak * mult * total_mult, 0.0, 1.0), clamp(pattern.strong * mult * total_mult, 0.0, 1.0), pattern.duration)
 			_record_vibration_time(device_id, pattern.strong * mult * total_mult)
 
 
@@ -1677,7 +1776,7 @@ func _trigger_vibration_for_player(pattern: int, player_index: int, mult: float,
 
 		var played_advanced = _play_advanced_haptic(pattern, mult * total_mult, device_id, player_index, position)
 		if not played_advanced:
-			Input.start_joy_vibration(device_id, w, s, d.duration)
+			_start_compat_vibration(device_id, w, s, d.duration)
 
 		_record_vibration_time(device_id, s)
 
@@ -1689,7 +1788,7 @@ func stop_all_vibration():
 
 	for device_id in Input.get_connected_joypads():
 
-		Input.stop_joy_vibration(device_id)
+		_stop_compat_vibration(device_id)
 
 
 func _play_advanced_haptic(pattern: int, intensity: float, device_id: int, player_index: int, position) -> bool:
