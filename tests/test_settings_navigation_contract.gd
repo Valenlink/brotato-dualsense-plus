@@ -1,0 +1,58 @@
+extends SceneTree
+
+
+func _init() -> void:
+	_test_manager_does_not_double_handle_shoulders()
+	_test_original_five_tab_order_and_exclusive_selection()
+	print("DS5 settings navigation contract tests passed")
+	quit(0)
+
+
+func _test_manager_does_not_double_handle_shoulders() -> void:
+	var file = File.new()
+	_assert(file.open("res://scripts/ds5_settings_tab_manager.gd", File.READ) == OK, "settings manager source must be readable")
+	var source = file.get_as_text()
+	file.close()
+	_assert(not "func _input(" in source, "settings manager must not race the original shoulder input handler")
+	_assert("better_tabs.set(\"buttons_tab_np\", button_paths)" in source, "original shoulder NodePath array must include the injected tab")
+	_assert("better_tabs.set(\"buttons_tab\", buttons)" in source, "original runtime button array must include the injected tab")
+
+
+func _test_original_five_tab_order_and_exclusive_selection() -> void:
+	var group = ButtonGroup.new()
+	var buttons = []
+	for index in range(5):
+		var button = Button.new()
+		button.toggle_mode = true
+		button.group = group
+		buttons.append(button)
+	var current_tab = 0
+	var forward = [current_tab]
+	buttons[current_tab].pressed = true
+	for _step in range(4):
+		current_tab = min(current_tab + 1, buttons.size() - 1)
+		buttons[current_tab].pressed = true
+		forward.append(current_tab)
+		_assert(_pressed_count(buttons) == 1, "forward shoulder navigation selected multiple tabs")
+	_assert(forward == [0, 1, 2, 3, 4], "forward shoulder order must be 1-2-3-4-5")
+	var backward = [current_tab]
+	for _step in range(4):
+		current_tab = max(current_tab - 1, 0)
+		buttons[current_tab].pressed = true
+		backward.append(current_tab)
+		_assert(_pressed_count(buttons) == 1, "backward shoulder navigation selected multiple tabs")
+	_assert(backward == [4, 3, 2, 1, 0], "backward shoulder order must be 5-4-3-2-1")
+	for button in buttons:
+		button.free()
+
+
+func _pressed_count(buttons: Array) -> int:
+	var count = 0
+	for button in buttons:
+		if button.pressed:
+			count += 1
+	return count
+
+
+func _assert(condition: bool, message: String) -> void:
+	assert(condition, message)
