@@ -1090,23 +1090,29 @@ func _record_vibration_time(device_id: int, strong_val: float):
 
 func _trigger_rhythmic(device_id: int, w: float, s: float):
 
-	var t = Timer.new(); t.one_shot = false; t.wait_time = 0.12; add_child(t)
+	var t = Timer.new()
+	t.one_shot = false
+	t.wait_time = 0.12
+	t.set_meta("remaining_ticks", 2)
+	add_child(t)
 
-	t.connect("timeout", self, "_on_rhythmic_tick", [t, device_id, w, s, 2]); t.start()
+	t.connect("timeout", self, "_on_rhythmic_tick", [t, device_id, w, s])
+	t.start()
 
 
 
-func _on_rhythmic_tick(timer: Timer, device_id: int, w: float, s: float, remaining: int):
+func _on_rhythmic_tick(timer: Timer, device_id: int, w: float, s: float):
 
 	Input.stop_joy_vibration(device_id)
 
 	Input.start_joy_vibration(device_id, w, s, PATTERN_DEFS[Pattern.RHYTHMIC].duration)
 
-	var n = remaining - 1
+	var remaining = int(timer.get_meta("remaining_ticks")) - 1
+	timer.set_meta("remaining_ticks", remaining)
 
-	if n <= 0: timer.queue_free()
-
-	else: timer.disconnect("timeout", self, "_on_rhythmic_tick"); timer.connect("timeout", self, "_on_rhythmic_tick", [timer, device_id, w, s, n])
+	if remaining <= 0:
+		timer.stop()
+		timer.queue_free()
 
 
 func _trigger_sequence(pattern: int, mult: float, joypads: Array, context: String = CONTEXT_BATTLE, detail: String = DETAIL_DEFAULT):

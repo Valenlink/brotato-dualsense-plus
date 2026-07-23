@@ -6,6 +6,7 @@ var _menu_events = []
 
 
 func _init() -> void:
+	_test_rhythmic_timer_connects_once()
 	var mod_loader = Node.new()
 	mod_loader.name = "ModLoader"
 	get_root().add_child(mod_loader)
@@ -50,6 +51,16 @@ func _init() -> void:
 	_assert(_menu_events.size() == 2, "focus and press must be distinct UI events")
 	print("DS5 vibration bus tests passed")
 	quit(0)
+
+
+func _test_rhythmic_timer_connects_once() -> void:
+	var file = File.new()
+	_assert(file.open("res://scripts/ds5_vibration_manager.gd", File.READ) == OK, "vibration manager source must be readable")
+	var source = file.get_as_text()
+	file.close()
+	_assert("t.set_meta(\"remaining_ticks\", 2)" in source, "rhythmic timer must retain its countdown without rebinding the signal")
+	_assert("timer.set_meta(\"remaining_ticks\", remaining)" in source, "rhythmic callback must update the timer countdown")
+	_assert(not "timer.disconnect(\"timeout\", self, \"_on_rhythmic_tick\")" in source, "rhythmic callback must not reconnect an active timeout signal")
 
 
 func record_event(event_type: String, player_index: int, payload: Dictionary) -> void:
