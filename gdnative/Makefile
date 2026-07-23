@@ -46,11 +46,14 @@ windows: $(BUILD_DIR)
 
 # ---- macOS (native, self-contained hidapi) ----
 MAC_CC       = gcc
+MACOSX_DEPLOYMENT_TARGET ?= 11.0
 MAC_CFLAGS   = -O2 -Wall -std=c11 -fPIC \
+               -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) \
                -DGDN_EXPORT="__attribute__((visibility(\"default\")))" \
                -I$(GODOT_HEADERS) -I$(HIDAPI_DIR)/hidapi -I$(HIDAPI_DIR)/mac
 MAC_HID_C    = $(HIDAPI_DIR)/mac/hid.c
 MAC_LDFLAGS  = -shared -Wl,-install_name,@rpath/libds5_native.dylib \
+               -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET) \
                -framework IOKit -framework CoreFoundation \
                -framework CoreAudio -framework AudioToolbox -lpthread
 MAC_TARGET   = $(BUILD_DIR)/libds5_native.dylib

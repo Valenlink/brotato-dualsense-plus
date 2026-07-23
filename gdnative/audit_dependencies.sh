@@ -30,7 +30,19 @@ if [ -n "$MAC_UNEXPECTED" ]; then
 	echo "$MAC_UNEXPECTED" >&2
 	fail "macOS dylib links a non-system dependency"
 fi
+MAC_MIN_VERSION=$(otool -l "$MAC_LIB" | awk '
+	/LC_BUILD_VERSION/ { in_build_version=1; next }
+	in_build_version && $1 == "minos" { print $2; exit }
+')
+if [ -z "$MAC_MIN_VERSION" ]; then
+	fail "macOS dylib has no LC_BUILD_VERSION deployment target"
+fi
+MAC_MIN_MAJOR=${MAC_MIN_VERSION%%.*}
+if [ "$MAC_MIN_MAJOR" -gt 11 ]; then
+	fail "macOS deployment target is too new: $MAC_MIN_VERSION"
+fi
 echo "  OK: macOS uses only packaged code and system frameworks"
+echo "  OK: macOS deployment target is $MAC_MIN_VERSION"
 
 if command -v x86_64-w64-mingw32-objdump >/dev/null 2>&1; then
 	WIN_DEPS=$(x86_64-w64-mingw32-objdump -p "$WIN_LIB" | grep 'DLL Name:' || true)
