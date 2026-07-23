@@ -24,6 +24,18 @@ func _init() -> void:
 	bus.set_script(load("res://scripts/ds5_vibration_bus.gd"))
 	mod_node.add_child(bus)
 
+	var damage_source = Node2D.new()
+	damage_source.set_script(load("res://tests/vibration_bus_damage_source_stub.gd"))
+	get_root().add_child(damage_source)
+	damage_source.simulate_overkill()
+	_assert(bus._pending_hits.size() == 1, "runtime Unit signal observer must queue a combat hit")
+	var observed_hit = bus._pending_hits.values()[0]
+	_assert(int(observed_hit.damage) == 30, "runtime observer must clamp overkill to pre-hit health")
+	_assert(int(observed_hit.overkill) == 50, "runtime observer must retain overkill context")
+	_assert(int(observed_hit.kills) == 1, "runtime observer must recognize a killed Unit")
+	bus._pending_hits.clear()
+	_contacts.clear()
+
 	var melee_profile = {"expected_attack_damage": 15.0, "attack_cycle_seconds": 0.5, "theoretical_dps": 30.0}
 	bus.emit_combat_hit(0, 12, Vector2.ZERO, 101, 7, "melee", false, melee_profile)
 	bus.emit_combat_hit(0, 18, Vector2.ONE, 101, 7, "melee", true, melee_profile)

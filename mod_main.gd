@@ -28,15 +28,10 @@ func _init() -> void:
 
 	# Script extensions must be registered during ModLoader initialization so
 	# derived game classes are reloaded against the event-driven hooks.
-	# Brotato's macOS package keeps several Unit descendants as bytecode without
-	# their source .gd files. Extending the shared Unit base makes Mod Loader
-	# reload that incomplete tree; failed Player extensions then leave a null
-	# base script and Godot crashes in the loader. Keep the event-driven Unit hit
-	# hook on platforms where the packaged inheritance tree is reloadable.
-	if OS.get_name() == "OSX":
-		ModLoaderLog.warning("macOS compatibility mode: Unit hit extension disabled; using weapon and sound event bridges.", LOG_NAME)
-	else:
-		_install_extension("extensions/unit_vibration_ext.gd", "Unit vibration bus")
+	# Unit damage is observed through its existing runtime signals by
+	# DS5VibrationBus. Never extend the widely inherited Unit base: packaged
+	# builds do not contain source for every descendant, so forcing a reload can
+	# invalidate the Player type tree before the game reaches the main menu.
 	_install_extension("extensions/weapon_vibration_ext.gd", "Weapon vibration bus")
 	_install_extension("extensions/sound_manager_ext.gd", "Supplemental SoundManager vibration")
 	_install_extension("extensions/sound_manager_2d_ext.gd", "Supplemental SoundManager2D vibration")
