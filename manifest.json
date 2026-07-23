@@ -1,7 +1,7 @@
 {
   "name": "DualSensePlus",
   "namespace": "wangerry",
-  "version_number": "1.2.12",
+  "version_number": "1.2.13",
   "description": "Brotato 手柄震动、灯条、扬声器和内置配置页 / controller vibration, lightbar, speaker support, and built-in config page.",
   "website_url": "https://github.com/wangerry/brotato-dualsense-plus",
   "dependencies": [],
