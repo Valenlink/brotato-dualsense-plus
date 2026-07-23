@@ -10,6 +10,7 @@ TESTS=(
   tests/test_combat_combinations.gd
   tests/test_weapon_character_matrix.gd
   tests/test_settings_navigation_contract.gd
+  tests/test_platform_extension_contract.gd
   tests/test_native_device_routing.gd
   tests/test_vibration_bus.gd
   tests/test_combat_bus_combinations.gd

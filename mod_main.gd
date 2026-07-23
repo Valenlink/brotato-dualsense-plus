@@ -28,7 +28,15 @@ func _init() -> void:
 
 	# Script extensions must be registered during ModLoader initialization so
 	# derived game classes are reloaded against the event-driven hooks.
-	_install_extension("extensions/unit_vibration_ext.gd", "Unit vibration bus")
+	# Brotato's macOS package keeps several Unit descendants as bytecode without
+	# their source .gd files. Extending the shared Unit base makes Mod Loader
+	# reload that incomplete tree; failed Player extensions then leave a null
+	# base script and Godot crashes in the loader. Keep the event-driven Unit hit
+	# hook on platforms where the packaged inheritance tree is reloadable.
+	if OS.get_name() == "OSX":
+		ModLoaderLog.warning("macOS compatibility mode: Unit hit extension disabled; using weapon and sound event bridges.", LOG_NAME)
+	else:
+		_install_extension("extensions/unit_vibration_ext.gd", "Unit vibration bus")
 	_install_extension("extensions/weapon_vibration_ext.gd", "Weapon vibration bus")
 	_install_extension("extensions/sound_manager_ext.gd", "Supplemental SoundManager vibration")
 	_install_extension("extensions/sound_manager_2d_ext.gd", "Supplemental SoundManager2D vibration")
@@ -37,10 +45,13 @@ func _init() -> void:
 
 func _ready() -> void:
 	ModLoaderLog.info("DualSensePlus loaded.", LOG_NAME)
-	_ensure_default_config()
 	_add_ds5_vibration_manager()
 	_add_ds5_vibration_bus()
 	_add_ds5_settings_tab_manager()
+	# A newly enabled Workshop mod is added to the active user profile after mod
+	# initialization. Setting its current config synchronously races that update
+	# and produces "mod not found in mod_list"; defer until the profile is ready.
+	call_deferred("_ensure_default_config")
 
 
 func _install_extension(rel_path: String, name: String) -> void:
@@ -110,12 +121,23 @@ func _ensure_default_config() -> void:
 		ModLoaderLog.error("Failed to load or create default config for DualSensePlus.", LOG_NAME)
 		return
 
+	# Mod Loader generates schema defaults in memory on first launch but does
+	# not persist them before resolving the active profile.
+	if not default_config.save_to_file():
+		ModLoaderLog.error("Failed to persist default config for DualSensePlus.", LOG_NAME)
+		return
+	mod_data.configs[ModLoaderConfig.DEFAULT_CONFIG_NAME] = default_config
+
 	if mod_data.current_config == null:
 		ModLoaderConfig.set_current_config(default_config)
 		ModLoaderLog.info("Default config activated for DualSensePlus.", LOG_NAME)
 
 	if mod_data.current_config != null and str(mod_data.current_config.name) != ModLoaderConfig.DEFAULT_CONFIG_NAME:
 		_migrate_reduced_vibration_defaults(mod_data.current_config)
+
+	var manager = get_node_or_null("DS5VibrationManager")
+	if manager != null and manager.has_method("reload_config_from_mod_loader"):
+		manager.reload_config_from_mod_loader()
 
 
 func _migrate_reduced_vibration_defaults(current_config) -> void:
