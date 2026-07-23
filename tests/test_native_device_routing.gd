@@ -45,6 +45,12 @@ func _test_startup_broadcast_and_runtime_player_routing() -> void:
 	_assert(not "if connected_joypads.size() == 1 and player_count <= 1:" in source, "an unassigned single controller must not receive gameplay feedback")
 	_assert(_mapped_devices([[6, 1], [2, 2], [4, 3]], [0, 1, 2, 3, 4]) == [0, 2, 4], "mixed controller assignments must preserve physical device ownership")
 	_assert(_mapped_devices([[7, 0], [3, 1]], [0, 1, 2, 3]) == [3], "keyboard players must not activate unrelated controllers")
+	_assert("var _solo_active_joypad_id = -1" in source, "solo routing must remember the controller that actually supplied input")
+	_assert("if player_index == 0 and player_count <= 1 and Input.get_connected_joypads().has(_solo_active_joypad_id):" in source, "solo keyboard placeholders must resolve through observed controller input")
+	_assert(_resolve_player_device([[7, 0]], 0, 0, [0]) == 0, "a solo Xbox on Godot device zero must own player zero after real input")
+	_assert(_resolve_player_device([], 0, 3, [1, 3]) == 3, "an unregistered solo player must follow the controller that launched the run")
+	_assert(_resolve_player_device([[7, 0]], 0, -1, [0]) == -1, "a connected but unused controller must not be guessed")
+	_assert(_resolve_player_device([[6, 1], [2, 2]], 1, 0, [0, 2]) == 2, "explicit multiplayer mappings must override solo input history")
 
 
 func _mapped_devices(players: Array, connected: Array) -> Array:
@@ -59,6 +65,20 @@ func _mapped_devices(players: Array, connected: Array) -> Array:
 		if physical >= 0 and not result.has(physical):
 			result.append(physical)
 	return result
+
+
+func _resolve_player_device(players: Array, player_index: int, last_active: int, connected: Array) -> int:
+	var remapped = int(players[player_index][0]) if player_index >= 0 and player_index < players.size() else -1
+	var mapped = -1
+	if remapped == 6 and connected.has(0):
+		mapped = 0
+	elif remapped >= 0 and remapped != 7 and remapped < 8 and connected.has(remapped):
+		mapped = remapped
+	if mapped >= 0:
+		return mapped
+	if player_index == 0 and players.size() <= 1 and connected.has(last_active):
+		return last_active
+	return -1
 
 
 func _read(path: String) -> String:

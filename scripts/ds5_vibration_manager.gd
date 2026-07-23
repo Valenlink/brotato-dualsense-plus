@@ -262,6 +262,8 @@ var _last_vibration_time = {}
 
 var _last_vibration_strength = {}
 
+var _solo_active_joypad_id = -1
+
 var _vibration_cooldown_ms = 5
 
 var _lightbar_current = {}
@@ -950,13 +952,34 @@ func _on_joy_connection_changed(device_id: int, connected: bool) -> void:
 	_last_vibration_time.erase(device_id)
 	_last_vibration_strength.erase(device_id)
 	_advanced_haptics_retry_after.erase(device_id)
+	if _solo_active_joypad_id == device_id:
+		_solo_active_joypad_id = -1
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed:
+		_solo_active_joypad_id = event.device
+	elif event is InputEventJoypadMotion and abs(event.axis_value) >= 0.35:
+		_solo_active_joypad_id = event.device
+	elif (event is InputEventKey or event is InputEventMouseButton) and event.pressed:
+		_solo_active_joypad_id = -1
 
 
 func _get_physical_joypad_for_player(player_index: int) -> int:
 	if not has_node("/root/CoopService"):
 		return player_index if Input.get_connected_joypads().has(player_index) else -1
 	var remapped = CoopService.get_remapped_player_device(player_index)
-	return _remapped_to_physical_joypad(remapped)
+	var mapped_device_id = _remapped_to_physical_joypad(remapped)
+	if mapped_device_id >= 0:
+		return mapped_device_id
+	# In a solo run Brotato may leave player 0 registered as keyboard (or not
+	# register it yet) even though a gamepad launched and controls the run.
+	# Use the last real input device only for that one-player ambiguity. This
+	# restores Xbox/Steam/Switch vibration without broadcasting to idle pads.
+	var player_count = CoopService.connected_players.size()
+	if player_index == 0 and player_count <= 1 and Input.get_connected_joypads().has(_solo_active_joypad_id):
+		return _solo_active_joypad_id
+	return -1
 
 
 func _remapped_to_physical_joypad(remapped: int) -> int:
