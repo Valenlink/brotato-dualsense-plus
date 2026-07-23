@@ -84,9 +84,25 @@ func _test_generic_linux_controller_keeps_native_features_idle() -> void:
 	_assert('steam.has_method("triggerVibration")' in source, "Deck output must use Steam traditional rumble rather than touchpad pulses")
 	_assert('steam.call("triggerVibration", handle, left_speed, right_speed)' in source, "Deck output must send full-range direct Steam rumble")
 	_assert('steam.call("triggerVibration", handle, 0, 0)' in source, "Deck rumble must be explicitly stopped after its duration")
+	_assert(not 'steam.call("inputInit")' in source, "the mod must not initialize Steam Input a second time")
+	_assert('steam.has_method("triggerSimpleHapticEvent")' in source, "Deck impacts should use the gain-aware native haptic event API")
+	_assert('"triggerSimpleHapticEvent",' in source, "qualified short impacts must add a bilateral LRA transient")
+	_assert("const STEAM_HAPTIC_LOCATION_BOTH = 3" in source, "impact enhancement must drive both Deck LRAs together")
+	_assert("const STEAM_HAPTIC_GAIN_DB = 6" in source, "impact enhancement must use the supported +6 dB event gain ceiling")
+	_assert("const STEAM_HAPTIC_COOLDOWN_MSEC = 35" in source, "impact enhancement must be rate-limited to avoid noisy late-wave saturation")
+	_assert("if float(stage.delay) <= 0.0:\n\t\t\t_apply_sequence_stage" in source, "zero-delay landing stages must run immediately without invalid Godot timers")
 	_assert("_process_steam_rumble_stops()" in source, "Deck rumble stop deadlines must be serviced even without DualSense audio")
 	_assert("Input.start_joy_vibration(device_id, weak, strong, duration)" in source, "generic pads and unavailable Steam Input must retain Godot FF_RUMBLE fallback")
 	_assert(not "triggerRepeatedHapticPulse" in source, "Deck gameplay must never target the touchpad-only haptic pulse API")
+	_assert(_deck_impact_boost_eligible(0.99, 0.06, 35), "a normal Deck medium impact should receive the +6 dB transient")
+	_assert(_deck_impact_boost_eligible(1.0, 0.18, 35), "the documented strength and duration boundaries should remain inclusive")
+	_assert(not _deck_impact_boost_eligible(0.3, 0.08, 35), "even a 300% flame tick should stay below the impact transient threshold")
+	_assert(not _deck_impact_boost_eligible(0.9, 0.3, 35), "continuous low rumble must not become a loud haptic pulse")
+	_assert(not _deck_impact_boost_eligible(1.0, 0.06, 34), "rapid late-wave impacts must respect the haptic cooldown")
+
+
+func _deck_impact_boost_eligible(strength: float, duration: float, elapsed_msec: int) -> bool:
+	return strength >= 0.45 and duration <= 0.18 and elapsed_msec >= 35
 
 
 func _mapped_devices(players: Array, connected: Array) -> Array:

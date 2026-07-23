@@ -267,11 +267,17 @@ var _solo_active_joypad_id = -1
 var _vibration_cooldown_ms = 5
 var _steam_input = null
 var _steam_input_ready = false
-var _steam_input_tried = false
-var _steam_input_retry_after_msec = 0
-var _steam_input_warning_logged = false
 var _steam_rumble_handles = {}
+var _steam_rumble_handle_warnings = {}
 var _steam_rumble_deadlines_msec = {}
+var _steam_haptic_last_msec = {}
+var _steam_rumble_diag_count = 0
+const STEAM_HAPTIC_LOCATION_BOTH = 3
+const STEAM_HAPTIC_GAIN_DB = 6
+const STEAM_HAPTIC_MIN_STRENGTH = 0.45
+const STEAM_HAPTIC_MAX_DURATION = 0.18
+const STEAM_HAPTIC_COOLDOWN_MSEC = 35
+const STEAM_RUMBLE_DIAG_LIMIT = 8
 
 var _lightbar_current = {}
 var _lightbar_target = {}
@@ -936,25 +942,16 @@ func _is_steam_deck_device(device_id: int) -> bool:
 func _get_steam_input():
 	if _steam_input_ready:
 		return _steam_input
-	var now = OS.get_ticks_msec()
-	if _steam_input_tried and now < _steam_input_retry_after_msec:
-		return null
-	_steam_input_tried = true
-	_steam_input_retry_after_msec = now + 2000
 	if not Engine.has_singleton("Steam"):
 		return null
 	var steam = Engine.get_singleton("Steam")
 	if steam == null or not steam.has_method("getControllerForGamepadIndex") or not steam.has_method("triggerVibration"):
 		return null
-	if steam.has_method("inputInit") and not bool(steam.call("inputInit")):
-		if not _steam_input_warning_logged:
-			_steam_input_warning_logged = true
-			ModLoaderLog.warning("[DS5-STEAM-RUMBLE] Steam Input initialization failed; using Godot FF_RUMBLE fallback and retrying.", LOG_NAME)
-		return null
 	_steam_input = steam
 	_steam_input_ready = true
-	_steam_input_warning_logged = false
-	ModLoaderLog.info("[DS5-STEAM-RUMBLE] Direct Steam Input rumble ready for Steam Deck.", LOG_NAME)
+	# Brotato initializes Steam Input before ModLoader creates this manager.
+	# Calling inputInit() here again duplicates its idle-frame callback.
+	ModLoaderLog.info("[DS5-STEAM-RUMBLE] Steam Input API available for Steam Deck.", LOG_NAME)
 	return _steam_input
 
 
@@ -967,6 +964,11 @@ func _get_steam_rumble_handle(device_id: int) -> int:
 	var handle = int(steam.call("getControllerForGamepadIndex", device_id))
 	if handle != 0:
 		_steam_rumble_handles[device_id] = handle
+		_steam_rumble_handle_warnings.erase(device_id)
+		ModLoaderLog.info("[DS5-STEAM-RUMBLE] device=" + str(device_id) + " handle=" + str(handle) + " direct_output=True", LOG_NAME)
+	elif not _steam_rumble_handle_warnings.has(device_id):
+		_steam_rumble_handle_warnings[device_id] = true
+		ModLoaderLog.warning("[DS5-STEAM-RUMBLE] device=" + str(device_id) + " has no Steam Input handle; using Godot FF_RUMBLE fallback.", LOG_NAME)
 	return handle
 
 
@@ -983,10 +985,46 @@ func _start_steam_deck_vibration(device_id: int, weak: float, strong: float, dur
 	var left_speed = int(round(clamp(strong, 0.0, 1.0) * 65535.0))
 	var right_speed = int(round(clamp(weak, 0.0, 1.0) * 65535.0))
 	steam.call("triggerVibration", handle, left_speed, right_speed)
+	var boosted = _trigger_steam_deck_impact_boost(steam, handle, device_id, weak, strong, duration)
+	if _steam_rumble_diag_count < STEAM_RUMBLE_DIAG_LIMIT:
+		_steam_rumble_diag_count += 1
+		ModLoaderLog.info("[DS5-STEAM-RUMBLE] output device=" + str(device_id) \
+			+ " handle=" + str(handle) \
+			+ " left=" + str(left_speed) \
+			+ " right=" + str(right_speed) \
+			+ " duration=" + str(stepify(duration, 0.001)) \
+			+ " impact_boost=" + str(boosted), LOG_NAME)
 	if duration > 0.0:
 		_steam_rumble_deadlines_msec[device_id] = OS.get_ticks_msec() + int(ceil(duration * 1000.0))
 	else:
 		_steam_rumble_deadlines_msec.erase(device_id)
+	return true
+
+
+func _trigger_steam_deck_impact_boost(steam, handle: int, device_id: int, weak: float, strong: float, duration: float) -> bool:
+	if steam == null or not steam.has_method("triggerSimpleHapticEvent"):
+		return false
+	var strength = max(clamp(weak, 0.0, 1.0), clamp(strong, 0.0, 1.0))
+	if strength < STEAM_HAPTIC_MIN_STRENGTH or duration > STEAM_HAPTIC_MAX_DURATION:
+		return false
+	var now = OS.get_ticks_msec()
+	if now - int(_steam_haptic_last_msec.get(device_id, -STEAM_HAPTIC_COOLDOWN_MSEC)) < STEAM_HAPTIC_COOLDOWN_MSEC:
+		return false
+	_steam_haptic_last_msec[device_id] = now
+	var primary_intensity = int(round(clamp(strong, 0.0, 1.0) * 255.0))
+	var secondary_intensity = int(round(clamp(max(weak, strong * 0.8), 0.0, 1.0) * 255.0))
+	# GodotSteam represents the signed char gain as a one-character String.
+	# +6 dB is the maximum documented by Linux hid-steam for Deck haptics.
+	var gain_db = char(STEAM_HAPTIC_GAIN_DB)
+	steam.call(
+		"triggerSimpleHapticEvent",
+		handle,
+		STEAM_HAPTIC_LOCATION_BOTH,
+		primary_intensity,
+		gain_db,
+		secondary_intensity,
+		gain_db
+	)
 	return true
 
 
@@ -1101,7 +1139,9 @@ func _on_joy_connection_changed(device_id: int, connected: bool) -> void:
 	_last_vibration_strength.erase(device_id)
 	_advanced_haptics_retry_after.erase(device_id)
 	_steam_rumble_handles.erase(device_id)
+	_steam_rumble_handle_warnings.erase(device_id)
 	_steam_rumble_deadlines_msec.erase(device_id)
+	_steam_haptic_last_msec.erase(device_id)
 	if _solo_active_joypad_id == device_id:
 		_solo_active_joypad_id = -1
 
@@ -1324,6 +1364,9 @@ func _trigger_sequence(pattern: int, mult: float, joypads: Array, context: Strin
 		return
 	var stages = SEQUENCE_DEFS[pattern]
 	for stage in stages:
+		if float(stage.delay) <= 0.0:
+			_apply_sequence_stage(stage, mult, fallback_joypads, context, detail)
+			continue
 		var t = Timer.new()
 		t.one_shot = true
 		t.wait_time = stage.delay
@@ -1334,6 +1377,10 @@ func _trigger_sequence(pattern: int, mult: float, joypads: Array, context: Strin
 
 func _on_sequence_stage(timer: Timer, stage: Dictionary, mult: float, joypads: Array, context: String, detail: String):
 	timer.queue_free()
+	_apply_sequence_stage(stage, mult, joypads, context, detail)
+
+
+func _apply_sequence_stage(stage: Dictionary, mult: float, joypads: Array, context: String, detail: String) -> void:
 	if not _vibration_enabled:
 		return
 	for device_id in joypads:
