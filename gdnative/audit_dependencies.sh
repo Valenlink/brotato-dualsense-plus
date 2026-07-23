@@ -43,7 +43,7 @@ if echo "$WIN_DEPS" | grep -i 'hidapi'; then
 	fail "Windows DLL links an external hidapi instead of the vendored source"
 fi
 WIN_UNEXPECTED=$(echo "$WIN_DEPS" | sed -n 's/.*DLL Name:[[:space:]]*//p' \
-	| grep -Evi '^(kernel32|api-ms-win-crt-[a-z0-9-]+|winmm|hid|setupapi|ole32|cfgmgr32)\.dll$' || true)
+	| grep -Evi '^(kernel32|api-ms-win-crt-[a-z0-9-]+|winmm|dinput8|hid|setupapi|ole32|cfgmgr32)\.dll$' || true)
 if [ -n "$WIN_UNEXPECTED" ]; then
 	echo "$WIN_UNEXPECTED" >&2
 	fail "Windows DLL links an unexpected runtime dependency"

@@ -1748,7 +1748,17 @@ func _get_advanced_haptic_pitch(pattern: int) -> float:
 
 func _is_dualsense_device(device_id: int) -> bool:
 	var joy_name = Input.get_joy_name(device_id).to_lower()
-	return "dualsense" in joy_name or "ps5" in joy_name or "playstation" in joy_name or "wireless controller" in joy_name
+	if "dualsense" in joy_name or "ps5" in joy_name:
+		return true
+	# Windows commonly exposes a USB DualSense as only "Wireless Controller".
+	# That name is not unique (Switch and third-party pads also use it), so
+	# require Sony's VID and a supported DualSense/Edge PID from Godot's GUID.
+	if joy_name != "wireless controller":
+		return false
+	var guid = Input.get_joy_guid(device_id).to_lower()
+	var is_sony = "4c05" in guid or "054c" in guid
+	var is_dualsense_product = "e60c" in guid or "0ce6" in guid or "f20d" in guid or "0df2" in guid
+	return is_sony and is_dualsense_product
 
 
 func _get_native_dualsense_id(device_id: int) -> int:

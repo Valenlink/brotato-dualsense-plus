@@ -31,7 +31,7 @@ WIN_CFLAGS   = -O2 -Wall -std=c11 \
 WIN_CXXFLAGS = -O2 -Wall -std=c++17 \
                -D_WIN32 -D_WIN32_WINNT=0x0601
 WIN_LDFLAGS  = -shared -static-libgcc -static-libstdc++ \
-		       -lhid -lsetupapi -lwinmm -lole32 -luuid -lksuser -lcfgmgr32
+		       -lhid -lsetupapi -lwinmm -ldinput8 -ldxguid -lole32 -luuid -lksuser -lcfgmgr32
 WIN_TARGET   = $(BUILD_DIR)/libds5_native.dll
 WIN_NATIVE_OBJ = $(BUILD_DIR)/ds5_native.win.o
 WIN_HID_OBJ = $(BUILD_DIR)/hid.win.o

@@ -19,6 +19,9 @@ func _test_godot_ids_are_translated_before_native_calls() -> void:
 	_assert("nat.ds5_set_lightbar(native_device_id" in source, "lightbar writes must use the translated native id")
 	_assert(not "nat.ds5_haptics_open(device_id)" in source, "raw Godot joypad ids must not reach native haptic open")
 	_assert(not "nat.ds5_set_lightbar(pi," in source, "player indices must not reach native lightbar writes")
+	_assert("var is_sony = \"4c05\" in guid or \"054c\" in guid" in source, "ambiguous Wireless Controller names must require Sony VID")
+	_assert("var is_dualsense_product = \"e60c\" in guid or \"0ce6\" in guid or \"f20d\" in guid or \"0df2\" in guid" in source, "ambiguous names must require a supported DualSense PID")
+	_assert(not "or \"wireless controller\" in joy_name" in source, "Switch and generic wireless pads must not consume DualSense slots")
 
 
 func _test_native_hid_selection_is_dense_and_bounded() -> void:
@@ -27,6 +30,8 @@ func _test_native_hid_selection_is_dense_and_bounded() -> void:
 	_assert("_open_ds_product(did, DS_PID_EDGE, standard_count)" in source, "Edge devices must participate in the same dense ordering")
 	_assert(not "idx != did && did != 0" in source, "device zero must not bypass ordinal selection")
 	_assert("#define DS_MAX_DEV        16" in source, "native HID slots must cover Godot's full joypad range")
+	_assert("_open_ds_windows(did)" in source, "Windows DualSense binding must mirror Godot's DirectInput enumeration")
+	_assert("DIPROP_GUIDANDPATH" in source, "DirectInput identity must resolve to the exact HID path")
 	var haptics_source = _read("res://gdnative/src/ds5_haptics_win.cpp")
 	_assert("#define DS5_HAPTIC_MAX_DEVICES 16" in haptics_source, "Windows haptic contexts must cover Godot's full joypad range")
 

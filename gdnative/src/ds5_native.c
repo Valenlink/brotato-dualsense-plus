@@ -35,6 +35,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
+#define DIRECTINPUT_VERSION 0x0800
+#include <dinput.h>
 #include "ds5_haptics_win.h"
 #pragma comment(lib, "winmm.lib")
 #elif defined(__APPLE__)
@@ -121,6 +123,80 @@ static void _store_ds_path(int slot, const char *path) {
 	if (ds_path[slot] != NULL) memcpy(ds_path[slot], path, length);
 }
 
+static int _open_ds_path(int logical_id, const char *path) {
+	if (path == NULL) return -1;
+	hid_device *h = hid_open_path(path);
+	if (h == NULL) return -1;
+	for (int slot = 0; slot < DS_MAX_DEV; slot++) {
+		if (ds_h[slot] != NULL) continue;
+		ds_h[slot] = h;
+		ds_id[slot] = logical_id;
+		_store_ds_path(slot, path);
+		_led_init(slot);
+		_led_send(slot);
+		return slot;
+	}
+	hid_close(h);
+	return -1;
+}
+
+#ifdef _WIN32
+typedef struct {
+	LPDIRECTINPUT8 dinput;
+	int target_index;
+	int dualsense_index;
+	char path[MAX_PATH * 3];
+	int found;
+} ds_dinput_enum_context;
+
+static BOOL CALLBACK _enum_dinput_dualsense(
+	const DIDEVICEINSTANCE *instance, void *user_data)
+{
+	ds_dinput_enum_context *context = (ds_dinput_enum_context *)user_data;
+	unsigned short vendor_id = LOWORD(instance->guidProduct.Data1);
+	unsigned short product_id = HIWORD(instance->guidProduct.Data1);
+	if (vendor_id != DS_VID
+		|| (product_id != DS_PID && product_id != DS_PID_EDGE))
+		return DIENUM_CONTINUE;
+	if (context->dualsense_index++ != context->target_index)
+		return DIENUM_CONTINUE;
+
+	LPDIRECTINPUTDEVICE8 device = NULL;
+	if (FAILED(IDirectInput8_CreateDevice(context->dinput,
+		&instance->guidInstance, &device, NULL)) || device == NULL)
+		return DIENUM_STOP;
+	DIPROPGUIDANDPATH property;
+	memset(&property, 0, sizeof(property));
+	property.diph.dwSize = sizeof(property);
+	property.diph.dwHeaderSize = sizeof(property.diph);
+	property.diph.dwHow = DIPH_DEVICE;
+	if (SUCCEEDED(IDirectInputDevice8_GetProperty(device,
+		DIPROP_GUIDANDPATH, &property.diph))) {
+		int written = WideCharToMultiByte(CP_UTF8, 0, property.wszPath, -1,
+			context->path, sizeof(context->path), NULL, NULL);
+		context->found = written > 0;
+	}
+	IDirectInputDevice8_Release(device);
+	return DIENUM_STOP;
+}
+
+static int _open_ds_windows(int logical_id) {
+	LPDIRECTINPUT8 dinput = NULL;
+	if (FAILED(DirectInput8Create(GetModuleHandle(NULL), DIRECTINPUT_VERSION,
+		&IID_IDirectInput8, (void **)&dinput, NULL)) || dinput == NULL)
+		return -1;
+	ds_dinput_enum_context context;
+	memset(&context, 0, sizeof(context));
+	context.dinput = dinput;
+	context.target_index = logical_id;
+	IDirectInput8_EnumDevices(dinput, DI8DEVCLASS_GAMECTRL,
+		_enum_dinput_dualsense, &context, DIEDFL_ATTACHEDONLY);
+	IDirectInput8_Release(dinput);
+	if (!context.found) return -1;
+	return _open_ds_path(logical_id, context.path);
+}
+#endif
+
 static int _open_ds_product(int logical_id, unsigned short product_id,
 	int product_offset)
 {
@@ -129,19 +205,11 @@ static int _open_ds_product(int logical_id, unsigned short product_id,
 	int product_index = 0;
 	for (cur = devs; cur; cur = cur->next, product_index++) {
 		if (product_offset + product_index != logical_id) continue;
-		hid_device *h = hid_open_path(cur->path);
-		if (h == NULL) break;
-		for (int slot = 0; slot < DS_MAX_DEV; slot++) {
-			if (ds_h[slot] != NULL) continue;
-			ds_h[slot] = h;
-			ds_id[slot] = logical_id;
-			_store_ds_path(slot, cur->path);
-			_led_init(slot);
-			_led_send(slot);
+		int slot = _open_ds_path(logical_id, cur->path);
+		if (slot >= 0) {
 			hid_free_enumeration(devs);
 			return slot;
 		}
-		hid_close(h);
 		break;
 	}
 	hid_free_enumeration(devs);
@@ -161,10 +229,16 @@ static int _open_ds(int did) {
 	if (s >= 0) return s;
 	if (!g_ok || did < 0 || did >= DS_MAX_DEV) return -1;
 
-	/* did is a dense DualSense-only logical index supplied by GDScript, not
-	   Godot's global joypad id. Enumerate both supported product families in
-	   a stable order so an Xbox occupying joypad 0 cannot shift the HID pick,
-	   and so multiple Edge controllers do not all reopen the first device. */
+	/* Godot 3.6 assigns Windows DirectInput joypad ids in EnumDevices order.
+	   Mirror that order for Sony devices so two identical DualSense pads keep
+	   the same player ownership across Godot, HID and WASAPI. XInput devices
+	   such as Xbox pads are filtered out before computing this dense index. */
+#ifdef _WIN32
+	s = _open_ds_windows(did);
+	if (s >= 0) return s;
+#endif
+
+	/* Other platforms and unusual Windows drivers fall back to hidapi order. */
 	int standard_count = _count_ds_product(DS_PID);
 	s = _open_ds_product(did, DS_PID, 0);
 	if (s >= 0) return s;
