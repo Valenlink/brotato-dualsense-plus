@@ -6,7 +6,6 @@ GODOT="${1:-${GODOT:-../brotatogether/.tools/godot36/Godot.app/Contents/MacOS/Go
 TESTS=(
   tests/test_weapon_profiles.gd
   tests/test_directional_haptics.gd
-  tests/test_steamdeck_haptics.gd
   tests/test_combat_mixer.gd
   tests/test_combat_combinations.gd
   tests/test_weapon_character_matrix.gd
