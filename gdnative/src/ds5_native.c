@@ -312,6 +312,7 @@ static uint64_t  _spk_write_errors = 0;
 static uint64_t  _spk_played_wrap_base = 0;
 static uint32_t  _spk_last_played_raw = 0;
 static int       _spk_position_initialized = 0;
+static int       _spk_selected_device_index = -1;
 
 static void _spk_close(void) {
 	if (_spk_dev != NULL) {
@@ -330,30 +331,57 @@ static void _spk_close(void) {
 		_spk_dev = NULL;
 	}
 	_spk_open = 0;
+	_spk_selected_device_index = -1;
+}
+
+static int _spk_windows_device_score(const char *name) {
+	if (name == NULL) return -1;
+	/* "Headset Earphone (Xbox Wireless Controller)" used to satisfy the
+	   generic Wireless Controller substring and silently receive all speaker
+	   audio when an Xbox pad was enumerated before the DualSense. */
+	if (strstr(name, "Xbox") || strstr(name, "XBOX") || strstr(name, "xbox"))
+		return -1;
+	if (strstr(name, "DualSense") || strstr(name, "DUALSENSE")
+		|| strstr(name, "PlayStation") || strstr(name, "PLAYSTATION")
+		|| strstr(name, "PS5"))
+		return 3;
+	if (strstr(name, "Wireless Controller")
+		|| strstr(name, "WIRELESS CONTROLLER")
+		|| strstr(name, "wireless controller"))
+		return 1;
+	return -1;
 }
 
 /* ---- internal: open waveOut for the DualSense speaker ---- */
 static int _spk_find_and_open(void) {
 	int ndev = waveOutGetNumDevs();
 	WAVEOUTCAPSA caps;
+	int selected_device = -1;
+	int selected_score = -1;
 	for (int i = 0; i < ndev; i++) {
 		if (waveOutGetDevCapsA(i, &caps, sizeof(caps)) != MMSYSERR_NOERROR) continue;
-		if (!strstr(caps.szPname, "DualSense") &&
-		    !strstr(caps.szPname, "Wireless Controller") &&
-		    !strstr(caps.szPname, "PS5")) continue;
+		int score = _spk_windows_device_score(caps.szPname);
+		if (score > selected_score) {
+			selected_device = i;
+			selected_score = score;
+		}
+	}
+	if (selected_device < 0) return 0;
 
-		WAVEFORMATEX fmt;
-		memset(&fmt, 0, sizeof(fmt));
-		fmt.wFormatTag      = WAVE_FORMAT_PCM;
-		fmt.nChannels       = 1;
-		fmt.nSamplesPerSec  = SPK_DEVICE_RATE;
-		fmt.nAvgBytesPerSec = SPK_DEVICE_RATE * 2;
-		fmt.nBlockAlign     = 2;
-		fmt.wBitsPerSample  = 16;
-		fmt.cbSize          = 0;
+	WAVEFORMATEX fmt;
+	memset(&fmt, 0, sizeof(fmt));
+	fmt.wFormatTag      = WAVE_FORMAT_PCM;
+	fmt.nChannels       = 1;
+	fmt.nSamplesPerSec  = SPK_DEVICE_RATE;
+	fmt.nAvgBytesPerSec = SPK_DEVICE_RATE * 2;
+	fmt.nBlockAlign     = 2;
+	fmt.wBitsPerSample  = 16;
+	fmt.cbSize          = 0;
 
-		if (waveOutOpen(&_spk_dev, i, &fmt, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR)
-			return 1;
+	if (waveOutOpen(&_spk_dev, selected_device, &fmt, 0, 0,
+		CALLBACK_NULL) == MMSYSERR_NOERROR) {
+		_spk_selected_device_index = selected_device;
+		return 1;
 	}
 	return 0;
 }
@@ -1300,7 +1328,8 @@ static godot_variant m_haptics_close(godot_object *o, void *md, void *ud,
 
 /* Windows diagnostic counters. Stat ids:
  * 0 submitted frames, 1 played frames, 2 queued frames, 3 busy buffers,
- * 4 dropped writes, 5 prepare errors, 6 write errors. Other platforms return 0. */
+ * 4 dropped writes, 5 prepare errors, 6 write errors,
+ * 7 selected waveOut device index. Other platforms return 0. */
 static godot_variant m_mx_get_stat(godot_object *o, void *md, void *ud,
 	int n, godot_variant **a)
 {
@@ -1321,6 +1350,7 @@ static godot_variant m_mx_get_stat(godot_object *o, void *md, void *ud,
 			case 4: value = (int64_t)_spk_dropped_writes; break;
 			case 5: value = (int64_t)_spk_prepare_errors; break;
 			case 6: value = (int64_t)_spk_write_errors; break;
+			case 7: value = (int64_t)_spk_selected_device_index; break;
 			default: break;
 		}
 #else

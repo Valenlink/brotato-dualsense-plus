@@ -32,6 +32,9 @@ func _test_native_hid_selection_is_dense_and_bounded() -> void:
 	_assert("#define DS_MAX_DEV        16" in source, "native HID slots must cover Godot's full joypad range")
 	_assert("_open_ds_windows(did)" in source, "Windows DualSense binding must mirror Godot's DirectInput enumeration")
 	_assert("DIPROP_GUIDANDPATH" in source, "DirectInput identity must resolve to the exact HID path")
+	_assert("_spk_windows_device_score" in source, "speaker endpoint selection must rank controller audio devices")
+	_assert('strstr(name, "Xbox")' in source, "Xbox audio endpoints must never consume the global DualSense speaker mixer")
+	_assert("score > selected_score" in source, "explicit DualSense endpoint names must outrank generic Wireless Controller names")
 	var haptics_source = _read("res://gdnative/src/ds5_haptics_win.cpp")
 	_assert("#define DS5_HAPTIC_MAX_DEVICES 16" in haptics_source, "Windows haptic contexts must cover Godot's full joypad range")
 

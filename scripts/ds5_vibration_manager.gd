@@ -310,6 +310,7 @@ const AUDIO_DIAG_STAT_BUSY = 3
 const AUDIO_DIAG_STAT_DROPPED = 4
 const AUDIO_DIAG_STAT_PREPARE_ERRORS = 5
 const AUDIO_DIAG_STAT_WRITE_ERRORS = 6
+const AUDIO_DIAG_STAT_DEVICE_INDEX = 7
 const AUDIO_DIAG_PROBE_THRESHOLD = 0.0001
 
 const CONTEXT_MENU = "menu"
@@ -580,7 +581,7 @@ func _diag_check_native():
 			var mix_rate = AudioServer.get_mix_rate()
 			if nat.ds5_mixer_open(0, mix_rate):
 				_spkr_ready = true
-				ModLoaderLog.info("[DS5] Speaker pre-opened at " + str(mix_rate) + " Hz", LOG_NAME)
+				ModLoaderLog.info("[DS5] Speaker pre-opened at " + str(mix_rate) + " Hz, endpoint_index=" + str(_audio_diag_native_stat(nat, AUDIO_DIAG_STAT_DEVICE_INDEX)) + ", volume=" + str(_speaker_volume), LOG_NAME)
 			else:
 				ModLoaderLog.warning("[DS5] Native library loaded, but the DualSense speaker could not be opened.", LOG_NAME)
 		_try_open_advanced_haptics()
@@ -661,7 +662,7 @@ func _process(_delta):
 		if nat.ds5_mixer_open(0, mix_rate):
 			_spkr_ready = true
 			_spkr_retry_count = 0
-			ModLoaderLog.info("[DS5] Speaker opened at " + str(mix_rate) + " Hz", LOG_NAME)
+			ModLoaderLog.info("[DS5] Speaker opened at " + str(mix_rate) + " Hz, endpoint_index=" + str(_audio_diag_native_stat(nat, AUDIO_DIAG_STAT_DEVICE_INDEX)) + ", volume=" + str(_speaker_volume), LOG_NAME)
 			# Fall through to process audio immediately
 		else:
 			if _spkr_retry_count == 1 or _spkr_retry_count % 10 == 0:
