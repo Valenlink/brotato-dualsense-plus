@@ -175,7 +175,14 @@ func _ds5_get_cadence() -> String:
 
 func _ds5_get_current_motion() -> String:
 	if current_stats is MeleeWeaponStats:
-		return "thrust" if int(next_attack_type) == 0 else "sweep"
+		# This extension targets Weapon, while next_attack_type is declared only
+		# by MeleeWeapon. A direct reference therefore fails when ModLoader
+		# parses the base-class extension. Read the optional subclass property
+		# dynamically and fall back to the current melee stats.
+		var attack_type = get("next_attack_type")
+		if attack_type == null and "attack_type" in current_stats:
+			attack_type = current_stats.attack_type
+		return "thrust" if int(attack_type if attack_type != null else 0) == 0 else "sweep"
 	return "projectile"
 
 

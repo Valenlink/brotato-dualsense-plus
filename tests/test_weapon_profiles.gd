@@ -31,6 +31,7 @@ const EXPECTED_ADVANCED_IDS = [
 
 
 func _init() -> void:
+	_test_weapon_extension_uses_optional_melee_property_safely()
 	var profile_script = load("res://scripts/ds5_weapon_profiles.gd")
 	_assert(profile_script != null, "weapon profile script must load")
 	var profiles = Reference.new()
@@ -112,6 +113,15 @@ func _init() -> void:
 
 	print("DS5 weapon profile tests passed")
 	quit(0)
+
+
+func _test_weapon_extension_uses_optional_melee_property_safely() -> void:
+	var file = File.new()
+	_assert(file.open("res://extensions/weapon_vibration_ext.gd", File.READ) == OK, "weapon extension source must be readable")
+	var source = file.get_as_text()
+	file.close()
+	_assert("var attack_type = get(\"next_attack_type\")" in source, "base Weapon extension must dynamically read the MeleeWeapon-only property")
+	_assert(not "int(next_attack_type)" in source, "base Weapon extension must not directly reference a MeleeWeapon-only property")
 
 
 func _assert_profile(profile: Dictionary, motion: String, material: String, family: String) -> void:
