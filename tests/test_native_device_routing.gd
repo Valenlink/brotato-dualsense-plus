@@ -80,6 +80,11 @@ func _test_generic_linux_controller_keeps_native_features_idle() -> void:
 	_assert("if not _speaker_enabled or not _has_connected_dualsense():" in source, "generic Linux pads must not run speaker retries")
 	_assert("if not _lightbar_enabled or not _has_connected_dualsense():" in source, "generic Linux pads must not load native code for lightbar processing")
 	_assert("Input.start_joy_vibration(device_id" in source, "Steam Deck and generic pads must retain Godot compatibility rumble")
+	_assert(source.count("Input.start_joy_vibration(") == 1, "all ordinary rumble must pass through the Deck-aware output gateway")
+	_assert("deck_haptics.play(" in source, "Deck output gateway must prefer Steam haptic pulses")
+	_assert("if _play_steamdeck_feedback(device_id, pattern, pulse_intensity, player_index, position):\n\t\treturn true\n\tInput.start_joy_vibration(device_id" in source, "Godot rumble must run only when Deck pulse output did not play")
+	_assert("var pulse_intensity = deck_intensity if deck_intensity >= 0.0 else max(weak, strong)" in source, "Deck strength must remain meaningful above ordinary rumble's clamp")
+	_assert("elif _play_steamdeck_feedback(device_id, pattern, mult * total_mult, player_index, null):" in source, "Deck landing sequences must be consumed once instead of replaying every rumble stage")
 
 
 func _mapped_devices(players: Array, connected: Array) -> Array:
