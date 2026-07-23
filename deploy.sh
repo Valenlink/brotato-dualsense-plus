@@ -20,7 +20,7 @@ for f in $MOD_FILES; do
   # Filter out expected errors (missing base classes, ModLoader stubs)
   real_errors=$(echo "$result" | grep -i "Parse Error\|SCRIPT ERROR") || true
   # Filter out expected errors from missing game stubs (ModLoader, Input, etc.)
-  real_errors=$(echo "$real_errors" | grep -v "Couldn't load the base class" | grep -v "ModLoader" | grep -v "isn't declared.*Input\|isn't declared.*OS\.\|isn't declared.*AudioStream\|isn't declared.*Color\|isn't declared.*Vector2\|isn't declared.*Engine\|isn't declared.*Timer\|isn't declared.*File\|isn't declared.*Pool\|isn't declared.*SoundManager\|isn't declared.*Pattern\|isn't declared.*Keys\|isn't declared.*RunData") || true
+  real_errors=$(echo "$real_errors" | grep -v "Couldn't load the base class" | grep -v "ModLoader" | grep -v "isn't declared.*Input\|isn't declared.*OS\.\|isn't declared.*AudioStream\|isn't declared.*Color\|isn't declared.*Vector2\|isn't declared.*Engine\|isn't declared.*Timer\|isn't declared.*File\|isn't declared.*Pool\|isn't declared.*SoundManager\|isn't declared.*Pattern\|isn't declared.*Keys\|isn't declared.*RunData\|ProgressData.*isn't declared") || true
   if [ -n "$real_errors" ]; then
     echo "  FAIL: $f"
     echo "$real_errors"
