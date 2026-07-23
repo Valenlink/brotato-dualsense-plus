@@ -51,6 +51,11 @@ func _test_startup_broadcast_and_runtime_player_routing() -> void:
 	_assert(_resolve_player_device([], 0, 3, [1, 3]) == 3, "an unregistered solo player must follow the controller that launched the run")
 	_assert(_resolve_player_device([[7, 0]], 0, -1, [0]) == -1, "a connected but unused controller must not be guessed")
 	_assert(_resolve_player_device([[6, 1], [2, 2]], 1, 0, [0, 2]) == 2, "explicit multiplayer mappings must override solo input history")
+	_assert(_all_player_devices([], 3, [1, 3]) == [3], "legacy sound and settings routes must retain an observed unregistered solo controller")
+	_assert(_all_player_devices([[7, 0]], 0, [0, 2]) == [0], "a keyboard placeholder must route only to the controller that actually supplied input")
+	_assert(_all_player_devices([[6, 1], [2, 2]], 3, [0, 2, 3]) == [0, 2], "explicit multiplayer routes must exclude idle connected pads")
+	_assert(_reverse_player_index([], 3, [1, 3]) == 0, "2D sound ownership must reverse-map an observed solo controller to player zero")
+	_assert(_reverse_player_index([[6, 1], [2, 2]], 2, [0, 2, 3]) == 1, "multiplayer reverse lookup must preserve explicit player ownership")
 
 
 func _mapped_devices(players: Array, connected: Array) -> Array:
@@ -78,6 +83,28 @@ func _resolve_player_device(players: Array, player_index: int, last_active: int,
 		return mapped
 	if player_index == 0 and players.size() <= 1 and connected.has(last_active):
 		return last_active
+	return -1
+
+
+func _all_player_devices(players: Array, last_active: int, connected: Array) -> Array:
+	var result = []
+	for player_index in range(players.size()):
+		var device_id = _resolve_player_device(players, player_index, last_active, connected)
+		if device_id >= 0 and not result.has(device_id):
+			result.append(device_id)
+	if result.empty() and players.empty():
+		var solo_device_id = _resolve_player_device(players, 0, last_active, connected)
+		if solo_device_id >= 0:
+			result.append(solo_device_id)
+	return result
+
+
+func _reverse_player_index(players: Array, device_id: int, connected: Array) -> int:
+	for player_index in range(players.size()):
+		if _resolve_player_device(players, player_index, -1, connected) == device_id:
+			return player_index
+	if players.empty() and _resolve_player_device(players, 0, device_id, connected) == device_id:
+		return 0
 	return -1
 
 

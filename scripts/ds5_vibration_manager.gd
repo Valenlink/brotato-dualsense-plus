@@ -921,6 +921,13 @@ func _get_all_player_joypads() -> Array:
 			for device_id in _get_joypads_for_player(player_index):
 				if not result.has(device_id):
 					result.append(device_id)
+		# An empty connected_players array is another valid solo transition
+		# state. Resolve the observed player-zero controller through the same
+		# ownership function used by direct combat events.
+		if result.empty() and CoopService.connected_players.size() == 0:
+			for device_id in _get_joypads_for_player(0):
+				if not result.has(device_id):
+					result.append(device_id)
 		return result
 	# CoopService is always present in Brotato. This fallback only keeps the
 	# manager usable in isolated harnesses without broadcasting in the game.
@@ -1000,6 +1007,8 @@ func _get_player_index_for_physical_joypad(device_id: int) -> int:
 	for player_index in range(CoopService.connected_players.size()):
 		if _get_physical_joypad_for_player(player_index) == device_id:
 			return player_index
+	if CoopService.connected_players.size() == 0 and _get_physical_joypad_for_player(0) == device_id:
+		return 0
 	return -1
 
 
@@ -1047,6 +1056,9 @@ func _get_player_index_for_remapped_device(remapped: int) -> int:
 	for player_index in range(CoopService.connected_players.size()):
 		if int(CoopService.connected_players[player_index][0]) == remapped:
 			return player_index
+	var physical_device_id = _remapped_to_physical_joypad(remapped)
+	if CoopService.connected_players.size() <= 1 and physical_device_id >= 0 and _get_physical_joypad_for_player(0) == physical_device_id:
+		return 0
 	return -1
 
 
@@ -1056,6 +1068,8 @@ func _get_first_gamepad_player_index() -> int:
 	for player_index in range(CoopService.connected_players.size()):
 		if _get_physical_joypad_for_player(player_index) >= 0:
 			return player_index
+	if CoopService.connected_players.size() == 0 and _get_physical_joypad_for_player(0) >= 0:
+		return 0
 	return -1
 
 
