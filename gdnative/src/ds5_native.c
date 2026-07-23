@@ -96,7 +96,6 @@ static void _led_send(int s) {
 
 /* Route the normal right audio channel to the controller's internal speaker.
  * The DualSense defaults to its headphone jack even when no headset is present. */
-#if defined(__APPLE__) || defined(__linux__)
 static void _speaker_route_enable(int did) {
 	int s = _open_ds(did);
 	if (s < 0) return;
@@ -107,7 +106,6 @@ static void _speaker_route_enable(int did) {
 	ds_led[s][38] = 0x02;  /* speaker preamp gain */
 	_led_send(s);
 }
-#endif
 
 static int _find_slot(int did) {
 	for (int i = 0; i < DS_MAX_DEV; i++)
@@ -526,6 +524,13 @@ static godot_variant m_mx_open(godot_object *o, void *md, void *ud,
 	int src_rate = (int)CORE->godot_variant_as_int(a[1]);
 	if (src_rate < 8000 || src_rate > 96000) src_rate = 48000;
 	int ok = _spk_init(src_rate);
+	if (ok) {
+		/* A directly attached USB DualSense defaults to its headphone path.
+		   Pico-based bridges may configure this themselves, but native USB
+		   requires the HID audio route before its internal speaker is audible. */
+		int did = (int)CORE->godot_variant_as_int(a[0]);
+		_speaker_route_enable(did);
+	}
 	CORE->godot_variant_destroy(&r);
 	CORE->godot_variant_new_bool(&r, ok ? true : false);
 	return r;
